@@ -21,6 +21,10 @@ final class SpawnArea {
     record Offset(double x, double z) {}
     record Size(double width, double height) {}
 
+    static void warmUpGroundCheck() {
+        Material.STONE.createBlockData().isFaceSturdy(BlockFace.UP, BlockSupport.FULL);
+    }
+
     static Offset sample(double radius, RandomGenerator rng) {
         double distance = radius * Math.sqrt(rng.nextDouble());
         double angle = rng.nextDouble(2 * Math.PI);

@@ -56,6 +56,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         skills = new SkillBridge(getServer().getServicesManager());
         try {
             load(true);
+            long start = System.nanoTime();
+            SpawnArea.warmUpGroundCheck();
+            getLogger().fine("Ground check warmup us=" + (System.nanoTime() - start) / 1000);
             var saved = new SpawnStore(getDataFolder().toPath().resolve("spawn-state.tsv"));
             saved.load(spawns, tick);
             var counters = new PityStore(getDataFolder().toPath().resolve("reward-state.tsv"));

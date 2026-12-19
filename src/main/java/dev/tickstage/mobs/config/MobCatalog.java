@@ -12,7 +12,13 @@ import org.bukkit.Material;
 import org.bukkit.configuration.InvalidConfigurationException;
 
 public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns,
-                         Map<String, NaturalRule> natural, Map<String, List<Reward>> lootTables) {
+                         Map<String, NaturalRule> natural, Map<String, List<Reward>> lootTables,
+                         DecisionLimits budget) {
+    public MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns,
+                      Map<String, NaturalRule> natural, Map<String, List<Reward>> lootTables) {
+        this(mobs, spawns, natural, lootTables, DecisionLimits.DEFAULT);
+    }
+
     public MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns, Map<String, NaturalRule> natural) {
         this(mobs, spawns, natural, Map.of());
     }
@@ -22,6 +28,7 @@ public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> 
     }
 
     public MobCatalog {
+        if (budget == null) budget = DecisionLimits.DEFAULT;
         mobs = Collections.unmodifiableMap(new LinkedHashMap<>(mobs));
         spawns = Collections.unmodifiableMap(new LinkedHashMap<>(spawns));
         natural = Collections.unmodifiableMap(new LinkedHashMap<>(natural));

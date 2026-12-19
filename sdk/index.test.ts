@@ -804,3 +804,59 @@ test("load fixture emits 128 distinct single-mob points on four rings without ov
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("global decision budget keeps server defaults and accepts zero only for the time limit", () => {
+  const mobs = { guard: { entity: "HUSK" } } as const;
+  assert.doesNotMatch(mobsYaml({ mobs }), /"budget"/);
+  assert.match(mobsYaml({ mobs, budget: {} }), /"budget": \{\}/);
+  assert.match(mobsYaml({ mobs, budget: { maxDecisions: 1, maxMicros: 0 } }), /"maxMicros": 0/);
+  assert.doesNotMatch(mobsYaml({ mobs, budget: { maxMicros: 4000 } }), /"maxDecisions"/);
+  defineMobs({ mobs, budget: { maxDecisions: 512, maxMicros: 50000 } });
+  const validate = (budget: unknown) => mobsYaml({ mobs, budget } as Catalog);
+  for (const invalid of [false, [], "fast", null]) assert.throws(() => validate(invalid), /budget:/);
+  for (const [field, values] of Object.entries({
+    maxDecisions: [0, 513, 1.5, NaN, "1"], maxMicros: [-1, 50001, 0.1, Infinity, true], unknown: [0],
+  })) for (const value of values)
+    assert.throws(() => validate({ [field]: value }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("budget." + field + ":"));
+  rejectMob({ budget: { maxDecisions: 10 } }, "budget");
+});
+
+test("battle fixture mixes 32 melee and 32 ranged mobs on separate rings with distinct spawn IDs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-battle-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("battle.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"budget":\s+"maxDecisions": 128\s+"maxMicros": 4000/);
+    assert.match(yaml, /"melee":\s+"entity": "HUSK"\s+"health": 60\s+"damage": 1/);
+    assert.equal(yaml.match(/"sight": 24\s+"leash": 36/g)?.length, 2);
+    assert.match(yaml, /"keepDistance": 6\s+"movement":\s+"strafeRadius": 10/);
+    assert.match(yaml, /"id": "ember_bolt"\s+"target": "enemy"\s+"range": 20\s+"intervalTicks": 30/);
+    const ids = [...yaml.matchAll(/^  "(battle_\d+)":$/gm)].map(match => match[1]);
+    assert.equal(new Set(ids).size, 64);
+    const cells = new Set<string>();
+    const points = yaml.split(/^  "battle_\d+":$/m).slice(1);
+    assert.equal(points.length, 64);
+    for (const [i, point] of points.entries()) {
+      const melee = i % 2 === 0;
+      assert.match(point, melee ? /"mob": "melee"/ : /"mob": "ranged"/);
+      assert.match(point, /"activationRange": 48\s+"limit": 1\s+"respawnTicks": 72000/);
+      const coords = point.match(/"world": "world"\s+"x": (\S+)\s+"y": -60\s+"z": (\S+)/);
+      assert.ok(coords);
+      const x = Number(coords[1]), z = Number(coords[2]);
+      cells.add(Math.floor(x) + "," + Math.floor(z));
+      const radius = melee ? 14 : 18;
+      const angle: number = i * 2 * Math.PI / points.length;
+      assert.ok(Math.abs(x - 0.5 - radius * Math.cos(angle)) < 1e-8);
+      assert.ok(Math.abs(z - 0.5 - radius * Math.sin(angle)) < 1e-8);
+    }
+    assert.equal(cells.size, 64);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

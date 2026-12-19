@@ -2,6 +2,8 @@ package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.ai.Summons;
+import dev.tickstage.mobs.ai.DecisionBudget;
+import dev.tickstage.mobs.ai.Brain;
 import dev.tickstage.mobs.reward.PityStore;
 import dev.tickstage.mobs.ai.SquadBoard;
 import dev.tickstage.mobs.model.ModelBridge;
@@ -40,7 +42,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private SkillBridge skills;
     private Captures captures;
     private long tick, decisions, peakMicros;
-    private int lastBatch, peakBatch;
+    private int lastBatch, peakBatch, waiting;
+    private long countStops, timeStops, delayed, maxDelay;
+    private final DecisionBudget<Actor> budget = new DecisionBudget<>(Actor::id);
+    private final Map<String,Integer> population = new HashMap<>();
     private static final int LIMIT = 512;
 
     @Override public void onEnable() {
@@ -133,6 +138,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             if (group.fight.members().isEmpty()) fights.remove(group.key, group);
         }
         captures.finish(actor, tick);
+        if (actor.spawner != null) population.computeIfPresent(actor.spawner, (key, n) -> n == 1 ? null : n - 1);
         board.remove(actor.id());
         actor.appearance.close();
         actor.hide();
@@ -189,6 +195,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             }
             actor.appearance.sample(tick);
             actors.put(actor.id(), actor);
+            if (point != null) population.merge(point, 1, Integer::sum);
             notify(SPAWN, actor);
             return actor.id();
         } catch (RuntimeException e) {
@@ -235,7 +242,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 || source.customName() != null || !source.getPassengers().isEmpty() || source.isInsideVehicle()
                 || !source.getWorld().getName().equals(rule.world()) || actors.size() >= LIMIT) return;
         String key = "natural/" + rule.id();
-        if (actors.values().stream().filter(a -> key.equals(a.spawner)).count() >= rule.limit()) return;
+        if (population.getOrDefault(key, 0) >= rule.limit()) return;
         try {
             UUID created = create(rule.mob(), source.getLocation(), key);
             if (!source.isValid()) { remove(created); return; }
@@ -248,8 +255,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private void pulse() {
         tick++;
-        board.expire(tick);
         long start = System.nanoTime();
+        board.expire(tick);
         flushCleanup();
         for (Encounter group : List.copyOf(fights.values())) {
             group.reconcile(tick, actors);
@@ -258,42 +265,53 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
         if (!catalog.spawns().isEmpty() && actors.size() < LIMIT) {
             spawns.tick(tick, this::active,
-                    point -> (int) actors.values().stream().filter(a -> point.id().equals(a.spawner)).count(),
+                    point -> population.getOrDefault(point.id(), 0),
                     this::trySpawn);
         }
         lastBatch = 0;
         List<Location> players = actors.isEmpty() ? List.of() :
                 getServer().getOnlinePlayers().stream().filter(Actor::eligible).map(Player::getLocation).toList();
-        for (Actor actor : List.copyOf(actors.values())) {
-            if (actors.get(actor.id()) != actor) continue;
+        var due = new ArrayList<Actor>();
+        for (Actor actor : actors.values()) {
+            if (actor.ready(tick, players)) due.add(actor);
+        }
+        var limits = catalog.budget();
+        var result = budget.run(due, limits.maxDecisions(), limits.maxMicros() * 1000L, actor -> {
+            if (actors.get(actor.id()) != actor) return;
             try {
-                if (!actor.ready(tick, players)) continue;
+                maxDelay = Math.max(maxDelay, tick - actor.cadence.next());
                 decisions++;
                 lastBatch++;
-                var old = actor.snapshot();
+                var oldState = actor.brain.state();
+                var oldTarget = actor.brain.target();
+                int oldPhase = actor.phaseIndex();
                 if (!actor.step(tick)) {
                     remove(actor.id());
-                    continue;
+                    return;
                 }
-                if (!actors.containsKey(actor.id())) continue;
+                if (actors.get(actor.id()) != actor) return;
                 actor.schedule(tick, players);
                 actor.appearance.sample(tick);
                 captures.sample(actor, tick);
-                var now = actor.snapshot();
-                if (!old.state().equals(now.state())) {
-                    if (now.state().equals("COMBAT")) notify(ENGAGE, actor);
-                    if (old.state().equals("COMBAT")) {
+                var state = actor.brain.state();
+                if (oldState != state) {
+                    if (state == Brain.State.COMBAT) notify(ENGAGE, actor);
+                    if (oldState == Brain.State.COMBAT) {
                         notify(DISENGAGE, actor);
                         for (UUID child : children(actor.id())) remove(child);
                     }
                 }
-                if (!Objects.equals(old.target(), now.target())) notify(TARGET, actor);
-                if (!old.phase().equals(now.phase()) && now.state().equals("COMBAT")) notify(PHASE, actor);
+                if (!Objects.equals(oldTarget, actor.brain.target())) notify(TARGET, actor);
+                if (oldPhase != actor.phaseIndex() && state == Brain.State.COMBAT) notify(PHASE, actor);
             } catch (RuntimeException e) {
                 getLogger().log(Level.WARNING, "Retiring " + actor.id(), e);
                 remove(actor.id());
             }
-        }
+        });
+        waiting = result.deferred();
+        delayed += waiting;
+        if (result.countLimited()) countStops++;
+        if (result.timeLimited()) timeStops++;
         peakBatch = Math.max(peakBatch, lastBatch);
         long micros = (System.nanoTime() - start) / 1000;
         recent[(int)((tick - 1) % recent.length)] = micros;
@@ -350,8 +368,17 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             case IDLE -> idle++;
             case SLEEP -> sleeping++;
         }
+        long attempts = 0, casts = 0, releases = 0;
+        for (Actor a : actors.values()) {
+            attempts += a.attacks;
+            casts += a.casts;
+            releases += a.releases;
+        }
         return "tick=" + tick + " busy=" + busy + " idle=" + idle + " sleeping=" + sleeping
                 + " batch=" + lastBatch + " peakBatch=" + peakBatch + " p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
+                + " waiting=" + waiting + " delayed=" + delayed + " maxDelayTicks=" + maxDelay
+                + " countStops=" + countStops + " timeStops=" + timeStops
+                + " attacks=" + attempts + " casts=" + casts + " releases=" + releases
                 + " models=" + actors.values().stream().filter(a -> a.appearance.attached()).count() + " awards=" + awarded + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 

@@ -36,7 +36,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             yaml.options().pathSeparator('/').parseComments(false);
             yaml.loadFromString(source);
             var root = new CatalogReader("root", yaml.getValues(false));
-            root.keys("mobs", "spawns", "natural", "lootTables");
+            root.keys("mobs", "spawns", "natural", "lootTables", "budget");
             var lootTables = root.lootTables();
             var mobs = new LinkedHashMap<String, MobTemplate>();
             var templates = root.child("mobs");
@@ -67,10 +67,18 @@ record CatalogReader(String path, Map<?, ?> values) {
                     natural.put(id, rule);
                 }
             }
-            return new MobCatalog(mobs, spawns, natural, lootTables);
+            return new MobCatalog(mobs, spawns, natural, lootTables, root.budget());
         } catch (IllegalArgumentException | YAMLException e) {
             throw new InvalidConfigurationException(e.getMessage(), e);
         }
+    }
+
+    private DecisionLimits budget() {
+        if (!values.containsKey("budget")) return DecisionLimits.DEFAULT;
+        var row = child("budget");
+        row.keys("maxDecisions", "maxMicros");
+        return new DecisionLimits(row.integer("maxDecisions", DecisionLimits.DEFAULT.maxDecisions(), 1, 512),
+                row.integer("maxMicros", DecisionLimits.DEFAULT.maxMicros(), 0, 50000));
     }
 
     private static void checkNode(Node node, String path) {

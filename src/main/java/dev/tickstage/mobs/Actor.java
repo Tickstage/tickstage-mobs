@@ -38,7 +38,8 @@ final class Actor {
     private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
     private SkillRule selected, pending;
-    private long submitted, releases;
+    private long submitted;
+    long releases;
     private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
     final dev.tickstage.mobs.ai.Cadence cadence;
@@ -103,6 +104,8 @@ final class Actor {
     String describe() { return snapshot() + " tier=" + cadence.tier() + " " + traits + appearance.trace() + (encounterGroup == null ? "" :
                 " pool=" + encounterGroup.key.group() + " shield=" + mob.getAbsorptionAmount()
                         + " enraged=" + enraged + " members=" + encounterGroup.fight.members().size()); }
+
+    int phaseIndex() { return phases.index(); }
 
     UUID id() { return mob.getUniqueId(); }
     MobsApi.Snapshot snapshot() {
@@ -316,7 +319,16 @@ final class Actor {
             stop();
             return true;
         }
-        boolean visible = mob.hasLineOfSight(target);
+        boolean visible = false;
+        for (var seen : observed) {
+            if (seen.id().equals(last.target())) {
+                visible = seen.visible();
+                break;
+            }
+        }
+        // Revalidate before a world-changing attack or cast, including after plugin callbacks.
+        if (visible && (last.action() == Brain.Action.MELEE || last.action() == Brain.Action.CAST))
+            visible = mob.hasLineOfSight(target);
         if (visible) lastSeen = target.getLocation();
         if (!current.skills().isEmpty() && !skills.available()) {
             stop();

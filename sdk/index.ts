@@ -188,7 +188,13 @@ export interface NaturalRule {
   limit?: number;
 }
 
+export interface Budget {
+  maxDecisions?: number;
+  maxMicros?: number;
+}
+
 export interface Catalog {
+  budget?: Budget;
   mobs: Readonly<Record<string, Mob>>;
   spawns?: Readonly<Record<string, SpawnPoint>>;
   natural?: Readonly<Record<string, NaturalRule>>;
@@ -554,7 +560,12 @@ function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"])
 
 /** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
-  mapping(catalog, "root", ["mobs", "spawns", "natural", "lootTables"]);
+  mapping(catalog, "root", ["mobs", "spawns", "natural", "lootTables", "budget"]);
+  if (catalog.budget !== undefined) {
+    mapping(catalog.budget, "budget", ["maxDecisions", "maxMicros"]);
+    range(catalog.budget.maxDecisions, "budget.maxDecisions", 1, 512, true);
+    range(catalog.budget.maxMicros, "budget.maxMicros", 0, 50000, true);
+  }
   mapping(catalog.mobs, "mobs");
   check(Object.keys(catalog.mobs).length > 0, "mobs", "expected at least one template");
   validateLootTables(catalog.lootTables);

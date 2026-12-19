@@ -41,10 +41,14 @@ final class Actor {
     private long submitted, releases;
     private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
-    long nextStep;
+    final dev.tickstage.mobs.ai.Cadence cadence;
+    final int lane;
+    private boolean previouslyNear;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group, long firstTick) {
+        cadence = new dev.tickstage.mobs.ai.Cadence(firstTick);
+        lane = (int)(firstTick % 5);
         encounterGroup = group;
         contribution = group == null ? new dev.tickstage.mobs.reward.Contribution() : group.contribution;
         this.mob = mob;
@@ -69,7 +73,34 @@ final class Actor {
                 .replace("{elite}", traits.elite() ? "★" : "");
     }
 
-    String describe() { return snapshot() + " " + traits + appearance.trace() + (encounterGroup == null ? "" :
+    // Probe each actor once in five ticks, using only current player coordinates.
+    boolean ready(long tick, List<Location> players) {
+        if (cadence.due(tick)) return true;
+        if (tick % 5 != lane || cadence.tier() == dev.tickstage.mobs.ai.Cadence.Tier.ACTIVE) return false;
+        boolean near = nearby(players, spec.sight());
+        if (near && !previouslyNear) cadence.wake(tick);
+        previouslyNear = near;
+        return cadence.due(tick);
+    }
+
+    private boolean nearby(List<Location> players, double radius) {
+        if (players.isEmpty()) return false;
+        var at = mob.getLocation();
+        for (var point : players)
+            if (at.getWorld() == point.getWorld() && at.distanceSquared(point) <= radius * radius) return true;
+        return false;
+    }
+
+    void schedule(long tick, List<Location> players) {
+        var policy = spec.cadence();
+        boolean active = brain.state() != Brain.State.IDLE || ticket != null
+                || encounterGroup != null && encounterGroup.fight.active();
+        previouslyNear = !active && nearby(players, spec.sight());
+        cadence.schedule(tick, active, previouslyNear || (!active && nearby(players, policy.sleepRadius())),
+                policy.idleTicks(), policy.sleepTicks());
+    }
+
+    String describe() { return snapshot() + " tier=" + cadence.tier() + " " + traits + appearance.trace() + (encounterGroup == null ? "" :
                 " pool=" + encounterGroup.key.group() + " shield=" + mob.getAbsorptionAmount()
                         + " enraged=" + enraged + " members=" + encounterGroup.fight.members().size()); }
 

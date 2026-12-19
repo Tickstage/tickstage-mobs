@@ -107,6 +107,12 @@ export interface Squad {
   ttlTicks?: number;
 }
 
+export interface Cadence {
+  idleTicks?: number;
+  sleepTicks?: number;
+  sleepRadius?: number;
+}
+
 export interface Boss {
   pool?: string;
   shield?: number;
@@ -132,6 +138,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  cadence?: Cadence;
   model?: Model;
   squad?: Squad;
   behavior?: Behavior;
@@ -371,6 +378,14 @@ function validateGrowth(growth: Growth | undefined, path: string) {
   range(growth.eliteDamage, path + ".eliteDamage", 1, 10);
 }
 
+function validateCadence(cadence: Cadence | undefined, path: string, sight: number) {
+  if (cadence === undefined) return;
+  mapping(cadence, path, ["idleTicks", "sleepTicks", "sleepRadius"]);
+  range(cadence.idleTicks, path + ".idleTicks", 5, 100, true);
+  range(cadence.sleepTicks, path + ".sleepTicks", cadence.idleTicks ?? 15, 400, true);
+  range(cadence.sleepRadius, path + ".sleepRadius", sight, 256);
+}
+
 function validateBoss(boss: Boss | undefined, path: string) {
   if (boss === undefined) return;
   mapping(boss, path, ["pool", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks"]);
@@ -438,7 +453,7 @@ function validateLootTables(tables: Catalog["lootTables"]) {
 function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence"]);
   if (mob.rules !== undefined) validateRules(mob.rules, path + ".rules");
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
@@ -456,6 +471,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   range(mob.sight, path + ".sight", mob.reach ?? 2.5, 128);
   const sight = mob.sight ?? 18;
   range(mob.leash, path + ".leash", sight, 256);
+  validateCadence(mob.cadence, path + ".cadence", sight);
   range(mob.loseSightTicks, path + ".loseSightTicks", 0, 72000, true);
   range(mob.threatDecay, path + ".threatDecay", 0, 1);
   range(mob.switchRatio, path + ".switchRatio", 1, 100);

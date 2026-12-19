@@ -159,11 +159,12 @@ record CatalogReader(String path, Map<?, ?> values) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
                 "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
-                "rewards", "model", "rules", "boss");
+                "rewards", "model", "rules", "boss", "cadence");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
         double sight = number("sight", 18, reach, 128);
+        double leash = number("leash", Math.max(32, sight), sight, 256);
         Weights baseWeights = weights(Weights.DEFAULT);
         var phases = new ArrayList<Phase>();
         var ids = new HashSet<String>();
@@ -189,13 +190,23 @@ record CatalogReader(String path, Map<?, ?> values) {
         double keepDistance = number("keepDistance", 0, 0, sight);
         return new MobTemplate(id, text("name", id), type, number("health", 20, 0.1, 1024),
                 number("speed", 1, 0.05, 5), number("damage", 4, 0, 2048), reach,
-                integer("attackTicks", 20, 1, 72000), sight, number("leash", Math.max(32, sight), sight, 256),
+                integer("attackTicks", 20, 1, 72000), sight, leash,
                 integer("loseSightTicks", 60, 0, 72000), number("threatDecay", 0.05, 0, 1),
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad(), rewards(lootTables), model(), rules(), boss());
+                growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash));
+    }
+
+    private CadenceSpec cadence(double sight, double leash) {
+        var defaults = CadenceSpec.defaults(leash);
+        if (!values.containsKey("cadence")) return defaults;
+        var row = child("cadence");
+        row.keys("idleTicks", "sleepTicks", "sleepRadius");
+        int idle = row.integer("idleTicks", defaults.idleTicks(), 5, 100);
+        return new CadenceSpec(idle, row.integer("sleepTicks", Math.max(defaults.sleepTicks(), idle), idle, 400),
+                row.number("sleepRadius", leash, sight, 256));
     }
 
     private BossSpec boss() {

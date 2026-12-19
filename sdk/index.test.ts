@@ -742,3 +742,65 @@ test("boss fixture exports a stationary twin with shared health and never overwr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cadence accepts inclusive ranges and leaves dynamic defaults for the server", () => {
+  const yaml = mobsYaml({ mobs: {
+    base: { entity: "HUSK", sight: 20, cadence: { idleTicks: 5, sleepTicks: 5, sleepRadius: 20 } },
+    slow: { extends: "base", cadence: { idleTicks: 100, sleepTicks: 400, sleepRadius: 256 } },
+    custom: { extends: "base", cadence: { idleTicks: 85 } },
+    fractional: { extends: "base", cadence: { sleepRadius: 24.5 } },
+    inherited: { extends: "base" },
+  } });
+  assert.equal(yaml.match(/"cadence":/g)?.length, 4);
+  assert.equal(yaml.match(/"sleepTicks":/g)?.length, 2);
+  assert.equal(yaml.match(/"sleepRadius":/g)?.length, 3);
+  assert.match(yaml, /"sleepRadius": 24.5/);
+});
+
+test("cadence validates default and inherited sight and idle dependencies", () => {
+  for (const cadence of [null, [], "fast"]) rejectMob({ cadence }, "cadence");
+  for (const [field, values] of Object.entries({
+    idleTicks: [4, 100.1, 6.5, NaN], sleepTicks: [14, 401, 20.5, "60"],
+    sleepRadius: [17.9, 257, Infinity, false], other: [1],
+  })) for (const value of values) rejectMob({ cadence: { [field]: value } }, "cadence." + field);
+  rejectMob({ cadence: { idleTicks: 80, sleepTicks: 79 } }, "cadence.sleepTicks");
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "HUSK", cadence: { sleepRadius: 20 } },
+    child: { extends: "base", sight: 21 },
+  } }), /mobs.child.cadence.sleepRadius:/);
+});
+
+test("load fixture emits 128 distinct single-mob points on four rings without overwriting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-load-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("load.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"probe":\s+"entity": "HUSK"\s+"health": 60\s+"sight": 22\s+"leash": 32/);
+    assert.match(yaml, /"behavior":\s+"action": "wait"/);
+    assert.match(yaml, /"cadence":\s+"idleTicks": 15\s+"sleepTicks": 60\s+"sleepRadius": 30/);
+    const points = yaml.split(/^  "spawn\d+":$/m).slice(1);
+    assert.equal(points.length, 128);
+    const cells = new Set<string>();
+    const counts = new Map<number, number>();
+    for (const point of points) {
+      assert.match(point, /"mob": "probe"\s+"world": "world"/);
+      assert.match(point, /"activationRange": 48\s+"limit": 1\s+"respawnTicks": 72000/);
+      const coordinates = point.match(/"x": (\S+)\s+"y": -60\s+"z": (\S+)/);
+      assert.ok(coordinates);
+      const x = Number(coordinates[1]), z = Number(coordinates[2]);
+      cells.add(Math.floor(x) + "," + Math.floor(z));
+      const radius = Math.hypot(x - 0.5, z - 0.5);
+      assert.ok(Math.abs(radius - Math.round(radius)) < 1e-8);
+      counts.set(Math.round(radius), (counts.get(Math.round(radius)) ?? 0) + 1);
+    }
+    assert.equal(cells.size, 128);
+    assert.deepEqual([...counts.entries()], [[13, 32], [15, 32], [17, 32], [19, 32]]);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

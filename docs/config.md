@@ -32,6 +32,7 @@ mobs:
 | attackTicks | 20 | 近战最小间隔，整数 1–72000 |
 | sight | 18 | 感知半径，reach 至 128 |
 | leash | 32 与 sight 的较大值 | 归位半径，sight 至 256 |
+| cadence | 见下表 | 待机决策间隔和远距离降频范围 |
 | loseSightTicks | 60 | 失去视线后的宽限时间，整数 0–72000 |
 | threatDecay | 0.05 | 每 20 tick 衰减的仇恨比例，0–1 |
 | switchRatio | 1.25 | 换目标所需的仇恨倍率，1–100 |
@@ -177,6 +178,30 @@ mobs:
 | wipeTicks | 100 | 整组连续无人后重置的等待时间，整数 5–72000 tick |
 
 战斗中，每个成员都以自己的出生点和 `leash` 半径检查玩家。只要有合格玩家仍在任一成员的范围内，就不会触发整组重置。全部离开并持续达到 `wipeTicks` 后，整组恢复。建议同一池内将 `wipeTicks` 配成相同值。
+
+## 待机决策频率
+
+怪物在战斗和归位期间每 5 tick 决策一次。待机时，若 `sleepRadius` 范围内有玩家，使用 `idleTicks` 间隔。远处的怪物使用 `sleepTicks` 间隔以减少计算。受伤会立即唤醒怪物，玩家靠近时也有额外探测。`sleepRadius` 只影响调度，主动感知距离由 `sight` 决定。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    sight: 18
+    leash: 32
+    cadence:
+      idleTicks: 15
+      sleepTicks: 60
+      sleepRadius: 32
+```
+
+| cadence 字段 | 默认值 | 范围 |
+|---|---|---|
+| idleTicks | 15 | 整数 5–100 tick |
+| sleepTicks | 60 与 idleTicks 的较大值 | 整数，介于 idleTicks 与 400 tick 之间 |
+| sleepRadius | leash | sight 至 256 格 |
+
+希望待机也按战斗频率决策时，可将 `idleTicks` 和 `sleepTicks` 同时设为 5。
 
 ## 战斗移动
 

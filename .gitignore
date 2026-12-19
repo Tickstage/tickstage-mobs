@@ -1,0 +1,7 @@
+target/
+run/
+.mct/
+mct.json
+.idea/
+*.iml
+.DS_Store

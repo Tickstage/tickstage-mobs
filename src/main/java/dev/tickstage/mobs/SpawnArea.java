@@ -14,7 +14,7 @@ final class SpawnArea {
         return new Offset(distance * Math.cos(angle), distance * Math.sin(angle));
     }
 
-    static Location pick(World world, SpawnPoint point, RandomGenerator rng) {
+    static Location pick(World world, SpawnPoint point, String mode, RandomGenerator rng) {
         if (world == null) return null;
         Location center = new Location(world, point.x(), point.y(), point.z());
         if (point.radius() == 0) return center;
@@ -24,10 +24,13 @@ final class SpawnArea {
             Location at = center.clone().add(offset.x(), 0, offset.z());
             if (!at.isChunkLoaded() || !world.getWorldBorder().isInside(at)) continue;
             Block feet = at.getBlock();
-            Block floor = feet.getRelative(0, -1, 0);
-            if (!floor.getType().isSolid() || GroundNavigation.hazard(floor)) continue;
-            if (!GroundNavigation.clear(feet) || !GroundNavigation.clear(feet.getRelative(0, 1, 0))
-                    || !GroundNavigation.clear(feet.getRelative(0, 2, 0))) continue;
+            if (mode.equals("ground")) {
+                Block floor = feet.getRelative(0, -1, 0);
+                if (!floor.getType().isSolid() || GroundNavigation.hazard(floor)) continue;
+                if (!GroundNavigation.clear(feet) || !GroundNavigation.clear(feet.getRelative(0, 1, 0))
+                        || !GroundNavigation.clear(feet.getRelative(0, 2, 0))) continue;
+            } else if (mode.equals("swim") ? feet.getType() != org.bukkit.Material.WATER
+                    : !GroundNavigation.clear(feet)) continue;
             if (world.getNearbyLivingEntities(at, .8, 1.5, .8).isEmpty()) return at;
         }
         return null;

@@ -544,3 +544,52 @@ test("reward fixture separates guaranteed and pity-only loot and refuses overwri
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("movement modes cover every supported entity and keep legacy defaults", () => {
+  for (const entity of ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON"] as const) {
+    const yaml = mobsYaml({ mobs: {
+      legacy: { entity },
+      ground: { entity, movement: { mode: "ground" } },
+      flyer: { entity, movement: { mode: "fly", hoverHeight: 8 } },
+    } });
+    assert.equal(yaml.match(/"mode":/g)?.length, 2);
+    rejectMob({ entity, movement: { mode: "swim" } }, "movement.mode");
+  }
+  for (const entity of ["BLAZE", "GUARDIAN", "DROWNED"] as const) {
+    const mode = entity === "BLAZE" ? "fly" : "swim";
+    defineMobs({ mobs: { guard: { entity, movement: { mode } } } });
+    rejectMob({ entity }, "movement.mode");
+    rejectMob({ entity, movement: {} }, "movement.mode");
+    rejectMob({ entity, movement: { mode: "ground" } }, "movement.mode");
+    rejectMob({ entity, movement: { mode: mode === "fly" ? "swim" : "fly" } }, "movement.mode");
+  }
+  rejectMob({ movement: { mode: "FLY" } }, "movement.mode");
+});
+
+test("hover height is fly-only and final entity/mode checks follow template inheritance", () => {
+  const yaml = mobsYaml({ mobs: {
+    blaze: { entity: "BLAZE", movement: { mode: "fly", hoverHeight: 0 } },
+    high: { extends: "blaze", movement: { mode: "fly", hoverHeight: 7.5 } },
+    fish: { entity: "GUARDIAN", movement: { mode: "swim" } },
+    diver: { extends: "fish", entity: "DROWNED" },
+  }, natural: {
+    sky: { world: "world", source: "BLAZE", mob: "high" },
+    lake: { world: "world", source: "GUARDIAN", mob: "diver" },
+    river: { world: "world", source: "DROWNED", mob: "fish" },
+  } });
+  assert.match(yaml, /"hoverHeight": 0/);
+  assert.match(yaml, /"hoverHeight": 7.5/);
+  assert.equal(yaml.match(/"source":/g)?.length, 3);
+  for (const hoverHeight of [-1, 8.01, Infinity, NaN, "0", null])
+    rejectMob({ movement: { mode: "fly", hoverHeight } }, "movement.hoverHeight");
+  rejectMob({ movement: { hoverHeight: 0 } }, "movement.hoverHeight");
+  rejectMob({ entity: "DROWNED", movement: { mode: "swim", hoverHeight: 0 } }, "movement.hoverHeight");
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "BLAZE", movement: { mode: "fly" } },
+    child: { extends: "base", movement: { investigate: true } },
+  } }), /mobs.child.movement.mode:/);
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "GUARDIAN", movement: { mode: "swim" } },
+    child: { extends: "base", entity: "HUSK" },
+  } }), /mobs.child.movement.mode:/);
+});

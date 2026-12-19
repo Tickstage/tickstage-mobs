@@ -54,7 +54,7 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | 字段 | 规则 |
 |---|---|
 | mobs | 至少一个模板。ID 由小写字母开头，允许小写字母、数字、点、下划线、连字符及一段可选命名空间，最长 96 个字符 |
-| entity | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
+| entity | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED。移动模式须与实体匹配 |
 | reach、sight、leash | 近战距离 ≤ 视野 ≤ 归位半径，单位为格 |
 | faction、assistRadius | 阵营使用 ID 格式，支援半径为 0 到 128 的整数 |
 | keepDistance、bossBar | 期望距离不超过视野，首领血条开关使用布尔值 |
@@ -99,10 +99,24 @@ const phase: Phase = {
 
 ## 战术移动
 
-在怪物模板中填写可选的 `movement` 映射，所有字段均可省略。移动参数由模板提供，阶段仍可使用 `weights` 调整动作优先级。
+怪物模板使用 `movement` 指定移动方式，阶段可用 `weights` 调整动作优先级。ZOMBIE、HUSK、VINDICATOR、SKELETON 和 WITHER_SKELETON 可使用默认的地面移动或显式指定飞行。BLAZE 必须设置 `mode: "fly"`。GUARDIAN 与 DROWNED 必须设置 `mode: "swim"`，只有这两种实体支持游泳。子模板重写 movement 时要重新指定所需模式。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const airAndWater = defineMobs({
+  mobs: {
+    flyer: { entity: "BLAZE", movement: { mode: "fly", hoverHeight: 2.5 } },
+    swimmer: { entity: "GUARDIAN", movement: { mode: "swim" } },
+    diver: { extends: "swimmer", entity: "DROWNED" },
+  },
+});
+```
 
 | 字段 | 默认值 | 取值 |
 |---|---|---|
+| mode | ground | ground、fly 或 swim |
+| hoverHeight | 0 | 悬停高度，0 到 8 格。仅 fly 可填写，其他模式请省略此字段 |
 | strafeRadius | 0 | 绕行半径，0 关闭。启用时至少 2 格，不小于 keepDistance，且不超过 sight |
 | switchTicks | 60 | 绕行换向周期，10 到 1200 的整数 |
 | investigate | false | 失去视线后，在 loseSightTicks 宽限期内向最后可见位置搜索，布尔值 |
@@ -216,7 +230,7 @@ const catalog = defineMobs({
 
 - `spawns.*.radius` 为 0 到 64 格的水平半径。默认 0，沿用原坐标。大于 0 时 X、Z 在圆内变化，Y 固定。玩家激活距离由 `activationRange` 单独控制。
 - `spawns.*.waveSize` 默认为 1，是 1 到该点 `limit` 的整数。该点存活上限 `limit` 默认 1，配置多只一波时需同时提高上限。实际生成数还受剩余名额和有效位置限制。
-- `natural` 的每个键使用模板 ID 的命名规则。每条规则必须提供非空世界名、来源实体 `source` 和模板引用 `mob`。来源可选 ZOMBIE、HUSK、VINDICATOR、SKELETON 或 WITHER_SKELETON。世界名区分大小写，重复的世界和来源组合会被拒绝。
+- `natural` 的每个键使用模板 ID 的命名规则。每条规则必须提供非空世界名、来源实体 `source` 和模板引用 `mob`。来源支持上表 entity 列出的八种实体。移动模式由替换后的模板决定。世界名区分大小写，重复的世界和来源组合会被拒绝。
 - `natural.*.chance` 为 0 到 1 的概率，默认 1。每条规则的 `limit` 为 1 到 128 的整数，默认 16。自然生成和固定点可以引用同一个已定义的模板。
 
 ## 个人奖励和保底

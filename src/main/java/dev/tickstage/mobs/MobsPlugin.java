@@ -142,6 +142,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Growth.Roll roll = spec.growth().roll(spec.health(), spec.damage(), ThreadLocalRandom.current());
         var traits = new Traits(roll.level(), roll.elite(), roll.health(), roll.damage());
         Mob mob = at.getWorld().spawn(at, type, entity -> {
+            if (!spec.movement().mode().equals("ground")) entity.setGravity(false);
             entity.setPersistent(false);
             entity.setRemoveWhenFarAway(false);
             entity.setCanPickupItems(false);
@@ -153,6 +154,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         });
         if (!mob.isValid()) throw new IllegalArgumentException("Spawn cancelled");
         try {
+            String mode = spec.movement().mode();
+            if (!mode.equals("ground") && !SpatialNavigation.passable(mob.getWorld(), mob.getBoundingBox(), mode.equals("swim")))
+                throw new IllegalArgumentException("Invalid spawn volume for " + mode);
             Bukkit.getMobGoals().removeAllGoals(mob);
             mob.setTarget(null);
             var actor = new Actor(mob, spec, point, skills, traits, board);
@@ -177,7 +181,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private boolean trySpawn(SpawnPoint point) {
         try {
-            var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, ThreadLocalRandom.current());
+            var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, catalog.mobs().get(point.mob()).movement().mode(), ThreadLocalRandom.current());
             if (at == null) return false;
             create(point.mob(), at, point.id());
             return true;

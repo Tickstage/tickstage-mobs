@@ -28,7 +28,7 @@ final class Actor {
     private long flankUntil;
     private Brain.Decision last;
     private long nextAttack, nextCast, returnSince, encounter, engagedAt;
-    private final GroundNavigation navigation;
+    private final Navigation navigation;
     private Location lastSeen;
     private final PhaseMachine phases;
     private final BossBar bar;
@@ -50,7 +50,8 @@ final class Actor {
         this.skills = skills;
         this.board = board;
         home = mob.getLocation();
-        navigation = new GroundNavigation(mob, home, spec);
+        navigation = spec.movement().mode().equals("ground")
+                ? new GroundNavigation(mob, home, spec) : new SpatialNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(displayName, BarColor.RED, BarStyle.SOLID) : null;
         reaction = new Reaction(spec.behavior());

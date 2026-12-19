@@ -22,7 +22,7 @@ mobs:
 |---|---|---|
 | extends | 省略 | 单个父模板 ID |
 | growth | 省略 | 生成时确定等级、精英状态、最大生命与近战伤害 |
-| entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
+| entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED |
 | name | 模板 ID | 非空显示名，支持 `{level}` 和 `{elite}` |
 | health | 20 | 最大生命，0.1–1024 |
 | speed | 1 | 导航速度倍率，0.05–5 |
@@ -38,7 +38,7 @@ mobs:
 | squad | 省略 | 可选小队及角色配置 |
 | assistRadius | 0 | 同阵营协助半径，整数 0–128。0 关闭主动分享，非零时向附近同阵营友军分享一半新增仇恨 |
 | keepDistance | 0 | 主动后撤的距离阈值，0 至 sight，0 关闭后撤 |
-| movement | 见下表 | 战斗侧移、丢失视线后的搜索与寻路间隔 |
+| movement | 见下表 | 地面、飞行和游泳模式，战斗侧移、搜索与寻路间隔 |
 | bossBar | false | 是否显示首领血条，布尔值 |
 | weights | 各项 1 | 动作评分倍率，阶段可以逐项覆盖 |
 | behavior | 省略 | 可选反应式行为树，未选中动作时沿用评分结果 |
@@ -134,10 +134,26 @@ mobs:
 
 | 字段 | 默认值 | 约束与用途 |
 |---|---|---|
+| mode | ground | 移动模式，可选 ground、fly、swim，需与实体类型对应 |
+| hoverHeight | 0 | 仅 fly 可设置，范围 0–8 格。追击时将导航目标的 Y 坐标提高指定高度 |
 | strafeRadius | 0 | 侧移半径，0 关闭。启用时至少 2 格，不小于 keepDistance 且不大于 sight |
 | switchTicks | 60 | 侧移换向间隔，整数 10–1200 tick |
 | investigate | false | 布尔值。开启后在 loseSightTicks 宽限期内向目标最后可见的位置搜索 |
 | repathTicks | 10 | 重新寻路间隔，整数 5–100 tick |
+
+ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON 可选择地面或飞行模式。BLAZE 必须配置 `fly`，GUARDIAN 和 DROWNED 必须配置 `swim`。更换子模板实体时，请核对继承后的移动模式。子模板显式填写 `movement` 会替换整个区块。
+
+```yaml
+mobs:
+  watcher:
+    entity: BLAZE
+    movement: {mode: fly, hoverHeight: 1.5}
+  diver:
+    entity: GUARDIAN
+    movement: {mode: swim}
+```
+
+游泳实体只接受水内出生位置。飞行实体可以悬浮，攻击距离仍按真实三维距离计算。悬浮高度若超过近战距离，可能使实体无法命中地面目标。
 
 侧移需在阶段内配置可用射程及非零施法倍率。进入射程且不远于侧移半径加 3 格，处于等待或接近动作时可绕行。真正施法和近战时暂停绕行。纯近战阶段继续接近目标。侧移和后撤每次最多尝试三条路径，检查落脚点、活动范围与常见危险方块。遇到阻挡会尝试备选路线，找不到路径则停下并延迟重试。
 
@@ -328,7 +344,7 @@ spawns:
 
 - 必填 `mob` 必须引用已有模板。`world` 和三个坐标均必填。X、Z 绝对值最大 29999984，Y 绝对值最大 2048。实际生成还受世界边界和高度限制。
 - `limit` 是该点的存活上限，默认 1，接受整数 1–128。`activationRange` 是玩家到生成中心的激活距离，默认 32，范围 1–128。
-- `radius` 是生成位置相对中心的水平半径，默认 0，范围 0–64。为 0 时直接使用中心坐标，多个实体可能重叠。大于 0 时在固定 Y 高度的水平圆内抽取落点，排除未加载区块、危险地面、空间受阻和附近已有生物的位置。请为该高度准备足够的平地。
+- `radius` 是生成位置相对中心的水平半径，默认 0，范围 0–64。为 0 时直接使用中心坐标，多个实体可能重叠。大于 0 时在固定 Y 高度的水平圆内抽取落点。请为地面实体准备平地，为飞行实体留出净空，为游泳实体在该高度准备足够的水域。
 - `waveSize` 是一波计划生成的数量，默认为 1，接受 1 至 `limit` 的整数。每波按剩余名额裁剪。上例每次最多生成 3 只，场上已有 5 只时只补 1 只。
 - `respawnTicks` 默认 200，接受整数 1–1728000，从一波最后一只成功生成起算。达到上限后不会积攒补刷次数。单次失败保留未完成数量，至少等待 20 tick 再试。
 - 每轮最多轮询 64 个点、尝试生成 8 只。达到本轮预算后，下轮从未完成的数量继续。大量点同时激活时，实际生成时间可能晚于最小间隔。
@@ -351,7 +367,7 @@ natural:
 | 字段 | 默认值 | 用途 |
 |---|---|---|
 | world | 必填 | 世界名称，区分大小写 |
-| source | 必填 | 原生实体类型，支持 ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
+| source | 必填 | 原生实体类型，支持 ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED |
 | mob | 必填 | 已声明的目标模板 ID |
 | chance | 1 | 每次匹配的替换概率，范围 0–1 |
 | limit | 16 | 该规则的存活上限，整数 1–128 |

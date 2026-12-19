@@ -25,7 +25,8 @@ import org.yaml.snakeyaml.nodes.Tag;
 /** Strict read-only view of either a YAML section or a list element. */
 record CatalogReader(String path, Map<?, ?> values) {
     private static final Set<EntityType> SUPPORTED = Set.of(EntityType.ZOMBIE, EntityType.HUSK,
-            EntityType.VINDICATOR, EntityType.SKELETON, EntityType.WITHER_SKELETON);
+            EntityType.VINDICATOR, EntityType.SKELETON, EntityType.WITHER_SKELETON,
+            EntityType.BLAZE, EntityType.GUARDIAN, EntityType.DROWNED);
 
     static MobCatalog parse(String source) throws InvalidConfigurationException {
         try {
@@ -191,7 +192,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                 integer("loseSightTicks", 60, 0, 72000), number("threatDecay", 0.05, 0, 1),
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
-                flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance),
+                flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
                 growth(), squad(), rewards(lootTables));
     }
@@ -267,15 +268,24 @@ record CatalogReader(String path, Map<?, ?> values) {
         }
     }
 
-    private Movement movement(double sight, double keepDistance) {
-        if (!values.containsKey("movement")) return Movement.DEFAULT;
-        var row = child("movement");
-        row.keys("strafeRadius", "switchTicks", "investigate", "repathTicks");
+    private Movement movement(EntityType type, double sight, double keepDistance) {
+        var row = values.containsKey("movement") ? child("movement") : new CatalogReader(path + ".movement", Map.of());
+        row.keys("strafeRadius", "switchTicks", "investigate", "repathTicks", "mode", "hoverHeight");
+        String mode = row.text("mode", "ground");
+        boolean compatible = switch (type) {
+            case BLAZE -> mode.equals("fly");
+            case GUARDIAN, DROWNED -> mode.equals("swim");
+            default -> mode.equals("ground") || mode.equals("fly");
+        };
+        if (!compatible) throw row.bad("mode", "incompatible movement " + mode + " for " + type);
+        if (!mode.equals("fly") && row.values.containsKey("hoverHeight"))
+            throw row.bad("hoverHeight", "requires fly mode");
         double radius = row.number("strafeRadius", 0, 0, sight);
         if (radius > 0 && radius < Math.max(2, keepDistance))
             throw row.bad("strafeRadius", "must be 0 or at least max(2, keepDistance)");
         return new Movement(radius, row.integer("switchTicks", Movement.DEFAULT.switchTicks(), 10, 1200),
-                row.flag("investigate"), row.integer("repathTicks", Movement.DEFAULT.repathTicks(), 5, 100));
+                row.flag("investigate"), row.integer("repathTicks", Movement.DEFAULT.repathTicks(), 5, 100),
+                mode, row.number("hoverHeight", 0, 0, 8));
     }
 
     private Phase phase(String name, double threshold, double sight, Weights baseWeights) {

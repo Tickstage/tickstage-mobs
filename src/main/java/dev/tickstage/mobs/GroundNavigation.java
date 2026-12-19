@@ -9,7 +9,7 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Mob;
 
 /** All world reads and path submissions happen on the main thread. */
-final class GroundNavigation {
+final class GroundNavigation implements Navigation {
     private final Mob mob;
     private final Location home;
     private final MobTemplate spec;
@@ -25,14 +25,14 @@ final class GroundNavigation {
         this.spec = spec;
     }
 
-    void stop() {
+    public void stop() {
         if (!mode.equals("STOP") || mob.getPathfinder().hasPath()) mob.getPathfinder().stopPathfinding();
         destination = null;
         mode = "STOP";
         due = 0;
     }
 
-    String trace() {
+    public String trace() {
         return " paths=" + attempts + " motion=" + mode + " blocked=" + blocked + " destination="
                 + (destination == null ? "-" : destination.toVector().toBlockVector());
     }
@@ -45,7 +45,7 @@ final class GroundNavigation {
         return true;
     }
 
-    void toward(String action, Location to, double speed, long tick) {
+    public void toward(String action, Location to, double speed, long tick) {
         if (!begin(action, tick)) return;
         if (to.isChunkLoaded() && to.getWorld() == mob.getWorld()) {
             attempts++;
@@ -57,12 +57,12 @@ final class GroundNavigation {
         failed();
     }
 
-    void maneuver(Location at, Location target, boolean retreat, boolean clockwise, double speed, long tick) {
+    public void maneuver(Location at, Location target, boolean retreat, boolean clockwise, double speed, long tick) {
         moveArc(at, target, retreat, clockwise, speed, tick, spec.movement().strafeRadius(),
                 retreat ? "RETREAT" : clockwise ? "STRAFE_CW" : "STRAFE_CCW");
     }
 
-    void flank(Location at, Location target, boolean clockwise, double speed, long tick) {
+    public void flank(Location at, Location target, boolean clockwise, double speed, long tick) {
         moveArc(at, target, false, clockwise, speed, tick, Math.max(2, spec.reach()), "FLANK");
     }
 

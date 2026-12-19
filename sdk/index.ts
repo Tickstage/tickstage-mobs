@@ -1,4 +1,6 @@
-const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON"] as const;
+const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON",
+  "BLAZE", "GUARDIAN", "DROWNED"] as const;
+const movementModes = ["ground", "fly", "swim"] as const;
 const targets = ["enemy", "point", "self"] as const;
 
 const weightKeys = ["melee", "cast", "approach", "retreat", "wait"] as const;
@@ -62,6 +64,8 @@ export interface Rewards {
 }
 
 export interface Movement {
+  mode?: typeof movementModes[number];
+  hoverHeight?: number;
   strafeRadius?: number;
   switchTicks?: number;
   investigate?: boolean;
@@ -228,9 +232,20 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
   }
 }
 
-function validateMovement(movement: Movement | undefined, path: string, sight: number, keepDistance: number) {
-  if (movement === undefined) return;
-  mapping(movement, path, ["strafeRadius", "switchTicks", "investigate", "repathTicks"]);
+function validateMovement(movement: Movement, path: string, entity: typeof entities[number],
+  sight: number, keepDistance: number) {
+  mapping(movement, path, ["mode", "hoverHeight", "strafeRadius", "switchTicks", "investigate", "repathTicks"]);
+  const mode = movement.mode ?? "ground";
+  check(movementModes.includes(mode), path + ".mode", "unknown movement mode");
+  if (entity === "BLAZE") {
+    check(mode === "fly", path + ".mode", "BLAZE requires fly");
+  } else if (entity === "GUARDIAN" || entity === "DROWNED") {
+    check(mode === "swim", path + ".mode", entity + " requires swim");
+  } else {
+    check(mode !== "swim", path + ".mode", entity + " cannot swim");
+  }
+  check(mode === "fly" || movement.hoverHeight === undefined, path + ".hoverHeight", "requires fly");
+  range(movement.hoverHeight, path + ".hoverHeight", 0, 8);
   if (movement.strafeRadius !== 0)
     range(movement.strafeRadius, path + ".strafeRadius", Math.max(2, keepDistance), sight);
   range(movement.switchTicks, path + ".switchTicks", 10, 1200, true);
@@ -351,7 +366,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   if (mob.faction !== undefined) id(mob.faction, path + ".faction");
   range(mob.assistRadius, path + ".assistRadius", 0, 128, true);
   range(mob.keepDistance, path + ".keepDistance", 0, sight);
-  validateMovement(mob.movement, path + ".movement", sight, mob.keepDistance ?? 0);
+  validateMovement(mob.movement ?? {}, path + ".movement", mob.entity, sight, mob.keepDistance ?? 0);
   if (mob.bossBar !== undefined) check(typeof mob.bossBar === "boolean", path + ".bossBar", "expected boolean");
 
   const phases = list(mob.phases, path + ".phases");

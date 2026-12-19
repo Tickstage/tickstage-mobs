@@ -36,7 +36,7 @@ final class SpatialNavigation implements Navigation {
 
     public void toward(String name, Location to, double speed, long tick) {
         Location goal = to.clone();
-        if (!swim && !name.equals("HOME")) goal.add(0, spec.movement().hoverHeight(), 0);
+        if (!swim && !name.equals("HOME") && !name.equals("PATROL")) goal.add(0, spec.movement().hoverHeight(), 0);
         steer(name, goal, speed);
     }
 

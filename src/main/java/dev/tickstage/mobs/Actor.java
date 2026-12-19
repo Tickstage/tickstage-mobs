@@ -43,7 +43,8 @@ final class Actor {
     private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
     private SkillRule selected, pending;
-    private long submitted;
+    private long submitted, pausedReturn = -1;
+    private boolean legacyCast;
     long releases;
     private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
@@ -72,7 +73,6 @@ final class Actor {
         reaction = new Reaction(spec.behavior(), spec.rules().isEmpty() ? null : new EventRules(spec.rules()));
         appearance = new Appearance(spec.model(), mob, models);
         brain = new Brain(spec.threatDecay());
-        applyScale();
     }
 
     private void applyScale() {
@@ -86,7 +86,11 @@ final class Actor {
         else if (!control.apply(kind, ticks, now)) return false;
         if (control.active("stun", now) || control.active("root", now)) stop();
         if (control.active("stun", now) || control.active("silence", now)) {
-            if (ticket != null && pending != null) skills.cancel(id());
+            pollCast(now);
+            if (legacyCast || (ticket != null && pending != null)) {
+                skills.cancel(id());
+                legacyCast = false;
+            }
         }
         cadence.wake(now);
         return true;
@@ -127,6 +131,7 @@ final class Actor {
     void schedule(long tick, List<Location> players) {
         var policy = spec.cadence();
         boolean active = brain.state() != Brain.State.IDLE || ticket != null
+                || (!spec.awareness().patrol().isEmpty() && !spec.movement().mode().equals("ground"))
                 || encounterGroup != null && encounterGroup.fight.active();
         previouslyNear = !active && nearby(players, spec.sight());
         cadence.schedule(tick, active, previouslyNear || (!active && nearby(players, policy.sleepRadius())),
@@ -210,6 +215,7 @@ final class Actor {
 
     private void resetPlan() {
         control.interrupt();
+        legacyCast = false;
         planner.reset();
         ticket = null;
         selected = pending = null;
@@ -361,6 +367,7 @@ final class Actor {
                 resetPlan();
                 hide();
             }
+            pausedReturn = -1;
             if (state == Brain.State.RETURNING) returnSince = tick;
             if (state == Brain.State.IDLE && encounterGroup == null) restore();
         }
@@ -383,6 +390,15 @@ final class Actor {
         enraged = encounterGroup != null && encounterGroup.fight.enraged(tick, spec.boss().enrageTicks());
         double speed = spec.speed() * current.speedMultiplier() * (enraged ? spec.boss().enrageSpeed() : 1);
         if (state == Brain.State.RETURNING) {
+            if (stunned || rooted || control.recovering(tick)) {
+                if (pausedReturn < 0) pausedReturn = tick;
+                stop();
+                return true;
+            }
+            if (pausedReturn >= 0) {
+                returnSince += tick - pausedReturn;
+                pausedReturn = -1;
+            }
             if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
             navigation.toward("HOME", home, spec.speed(), tick);
             return true;
@@ -499,6 +515,7 @@ final class Actor {
                 default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level());
             };
             ticket = admission.ticket();
+            if ("ACCEPTED".equals(admission.result())) legacyCast = ticket == null;
             castResult = admission.result();
             pending = ticket == null ? null : selected;
             pollCast(tick);

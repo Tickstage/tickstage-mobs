@@ -1,0 +1,14 @@
+mobs:
+  blue_patrol:
+    # 两个文件会合并后再解析继承。蓝方复用红方的生命、攻速、前后摇和阶段。
+    extends: red_patrol
+    name: 苍河巡卫
+    faction: blue
+    # awareness 整段替换，重新指定敌对阵营与向西的巡逻路径。
+    awareness:
+      players: false
+      enemies: [red]
+      patrol:
+        - {x: -5, z: 0}
+        - {x: 0, z: 0}
+      pauseTicks: 40

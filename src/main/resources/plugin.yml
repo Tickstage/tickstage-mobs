@@ -1,6 +1,6 @@
 name: TickstageMobs
 main: dev.tickstage.mobs.MobsPlugin
-version: 0.1.0-SNAPSHOT
+version: 0.2.0
 api-version: '1.21.11'
 softdepend: [TickstageSkill, ModelEngine, Vault, WorldEdit, WorldGuard, ItemsAdder]
 commands:

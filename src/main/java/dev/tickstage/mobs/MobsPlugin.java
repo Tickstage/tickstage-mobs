@@ -163,6 +163,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         var traits = hooks.prepare(spec, template, at, new Traits(roll.level(), roll.elite(), roll.health(), roll.damage()));
         Mob mob = at.getWorld().spawn(at, type, entity -> {
             if (!spec.movement().mode().equals("ground")) entity.setGravity(false);
+            double initialScale = spec.phases().getFirst().scale();
+            if (initialScale != 1)
+                Objects.requireNonNull(entity.getAttribute(Attribute.SCALE)).setBaseValue(initialScale);
             entity.setPersistent(false);
             entity.setRemoveWhenFarAway(false);
             entity.setCanPickupItems(false);
@@ -376,8 +379,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     String exportCatalog() throws Exception {
         var path = getDataFolder().toPath();
         File main = path.resolve("mobs.yml").toFile();
-        var merged = CatalogFiles.export(main);
-        MobCatalog.parse(new org.yaml.snakeyaml.Yaml().dump(merged)).validateItems();
+        var merged = CatalogFiles.exportForServer(main);
         var out = java.nio.file.Files.createTempFile(path, "catalog-", ".json");
         java.nio.file.Files.writeString(out, new com.google.gson.GsonBuilder().setPrettyPrinting().create()
                 .toJson(merged));

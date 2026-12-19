@@ -41,6 +41,14 @@ public final class CatalogFiles {
         return files.yaml.load(files.read(main).merged());
     }
 
+    /** Validate registry-dependent item bounds against exactly the snapshot being exported. */
+    public static Object exportForServer(File main) throws IOException, InvalidConfigurationException {
+        var files = new CatalogFiles();
+        var result = files.read(main);
+        result.catalog().validateItems();
+        return files.yaml.load(result.merged());
+    }
+
     private record Result(MobCatalog catalog, String merged) {}
 
     private Result read(File main) throws IOException, InvalidConfigurationException {

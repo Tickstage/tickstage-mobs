@@ -26,32 +26,31 @@ button,input,select,textarea{font:inherit}
 .ms-page{padding-block:24px}
 .ms-foot{padding:8px 0 20px;color:#879f9d;font-size:12px}
 @media(max-width:700px){.ms-row{padding-block:13px;gap:10px}.ms-off{display:none}.ms-nav button{padding:8px 12px}.ms-page{padding-block:14px}}
+#tuneTools summary{color:#8be5d0;cursor:pointer;padding:14px 0;border-top:1px solid #304046}
 /*STYLES*/
 </style>
 </head>
 <body>
 <header class="ms-top"><div class="ms-wrap ms-row">
 <div class="ms-brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="#66e3c4" d="m18 1 15 8.5-15 8.6L3 9.5z"/><path fill="#3cbda3" d="m3 13 13.5 7.8V35L3 27z"/><path fill="#247e75" d="M33 13 19.5 20.8V35L33 27z"/></svg><div><small>TICKSTAGE</small>Mobs Studio</div></div>
-<nav class="ms-nav" aria-label="工作区"><button id="editTab" aria-pressed="true">模板编辑</button><button id="replayTab" aria-pressed="false">战斗回放</button><button id="tuneTab" aria-pressed="false">实例调参</button></nav>
+<nav class="ms-nav" aria-label="工作区"><button id="editTab" aria-pressed="true">模板编辑</button><button id="replayTab" aria-pressed="false">战斗回放</button></nav>
 <span class="ms-off"><b>●</b>本地离线 · Paper 1.21.11</span>
 </div></header>
 <main class="ms-wrap"><section class="ms-page" id="editor"></section><section class="ms-page" id="viewer" hidden></section>
-<section class="ms-page" id="tune" hidden></section>
+<details id="tuneTools" hidden><summary>实例调参</summary><section class="ms-page" id="tune"></section></details>
 <footer class="ms-foot">所有操作仅在本地进行。编辑后请下载文件保存。录制文件可能包含玩家 UUID 与位置。</footer></main>
 <script>
 /*COMPONENTS*/
 const editor = document.getElementById('editor'), viewer = document.getElementById('viewer');
 const editTab = document.getElementById('editTab'), replayTab = document.getElementById('replayTab');
 let initialized = false;
-const tunePane = document.getElementById('tune'), tuneButton = document.getElementById('tuneTab');
-mountTuning(tunePane);
-tuneButton.onclick = () => switchPage(false, true);
-function switchPage(replay, tuning = false) {
-  tunePane.hidden = !tuning;
-  tuneButton.setAttribute('aria-pressed', String(tuning));
-  editor.hidden = replay || tuning;
+const tuneTools = document.getElementById('tuneTools');
+tuneTools.addEventListener('toggle', () => mountTuning(document.getElementById('tune')), {once: true});
+function switchPage(replay) {
+  tuneTools.hidden = !replay;
+  editor.hidden = replay;
   viewer.hidden = !replay;
-  editTab.setAttribute('aria-pressed', String(!replay && !tuning));
+  editTab.setAttribute('aria-pressed', String(!replay));
   replayTab.setAttribute('aria-pressed', String(replay));
   if (replay && !initialized) { mountReplay(viewer); initialized = true; }
 }

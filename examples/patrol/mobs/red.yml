@@ -1,0 +1,24 @@
+mobs:
+  red_patrol:
+    entity: HUSK
+    name: 赤岩巡卫
+    faction: red
+    ai: melee
+    health: 60
+    damage: 5
+    sight: 10
+    leash: 24
+    awareness:
+      players: false
+      enemies: [blue]
+      # 偏移量相对出生点，X 正方向为东。
+      patrol:
+        - {x: 5, z: 0}
+        - {x: 0, z: 0}
+      pauseTicks: 40
+    combat:
+      windupTicks: 10
+      recoveryTicks: 10
+    phases:
+      - {id: opening, threshold: 1, scale: 1}
+      - {id: pressure, threshold: 0.5, scale: 1.25}

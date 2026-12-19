@@ -42,3 +42,5 @@ Mobs 通过 Paper 的 ServicesManager 查找 TickstageSkillApi。两个插件分
 `/tmobs trace <uuid>` 中的 casts 为提交次数，releases 为通过 Skill 快照确认的释放次数，均按实例累计。lastAttempt 和 lastRelease 在换阶段、归位和重置时清除。pool 是上次筛选记录，SELECTED 只表示技能池优先候选，仍需赢得本轮动作评分。AFTER 表示最近的释放不是指定前置，WINDOW 表示已过期，INTERVAL 是额外间隔，COOLDOWN 是 Skill 自身冷却。
 
 使用 after 或正数 intervalTicks 需要可跟踪的 Skill 服务。旧版仅受理请求时不会凭空确认释放。每 5 tick 决策，提交尝试之间至少间隔 10 tick；过短的窗口可能没有下一次决策机会。前置条件依据释放而非伤害。窗口使用 Skill 的释放时刻与开始时刻之差换算到本地 tick，老版本缺少开始时刻时用首次观察到释放的 tick。插件执行异常或跟踪丢失会暂停当前阶段的后续施法，避免重复扣费。
+
+控制效果优先检查当前施法票据。眩晕和沉默会尝试取消尚未释放的施法。旧版 Skill 没有跟踪票据，只能对施法者请求取消当前时间轴，无法精确判断释放瞬间或确认取消结果。需要准确释放时序的模板建议使用带跟踪接口的版本。

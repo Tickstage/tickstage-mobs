@@ -26,7 +26,8 @@ async function smoke(page) {
   const yaml = await readFile(await (await download).path(), 'utf8');
   assert.match(yaml, /"sequence":[\s\S]*"engage"[\s\S]*"parallel":[\s\S]*"steps":[\s\S]*"steps":/);
 
-  await click('实例调参');
+  await click('战斗回放');
+  await page.click('#tuneTools summary');
   const id = '00000000-0000-0000-0000-000000000001';
   assert(await page.locator('#tuneCopy').isDisabled());
   await page.fill('#tuneId', id);
@@ -60,7 +61,7 @@ async function smoke(page) {
   await page.click('.tsr-view3d');
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({width, height: 980});
-    for (const tab of ['模板编辑', '实例调参', '战斗回放']) {
+    for (const tab of ['模板编辑', '战斗回放']) {
       await click(tab);
       assert(await page.evaluate(() => document.documentElement.scrollWidth) <= width, tab);
     }

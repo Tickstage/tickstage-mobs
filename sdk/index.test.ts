@@ -63,6 +63,32 @@ test("reject unknown keys, unsupported entities, missing and malformed data", ()
   assert.throws(() => defineMobs({ mobs: { "Upper": { entity: "ZOMBIE" } } }), /mobs.Upper:/);
 });
 
+test("weights preserve zero and partial overrides without filling inherited fields", () => {
+  const yaml = mobsYaml({ mobs: { guard: {
+    entity: "HUSK",
+    weights: { melee: 10, cast: 1.25, approach: 2, retreat: 1, wait: 0 },
+    phases: [{ id: "first" }, { id: "last", threshold: 0.5, weights: { melee: 0 } }],
+  } } });
+  assert.match(yaml, /"wait": 0/);
+  assert.match(yaml, /"melee": 10/);
+  assert.equal(yaml.match(/"weights":/g)?.length, 2);
+  assert.equal(yaml.match(/"cast":/g)?.length, 1);
+  assert.match(yaml, /"weights":\s+"melee": 0\s*$/);
+});
+
+test("weights reject unknown keys, non-mappings, and invalid values at both levels", () => {
+  for (const value of [-0.01, 10.1, "1", true, null, undefined, Infinity, NaN]) {
+    rejectMob({ weights: { melee: value } }, "weights.melee");
+    rejectMob({ phases: [{ id: "first", weights: { wait: value } }] }, "phases[0].weights.wait");
+  }
+  for (const value of [[], 1, "cast", null]) {
+    rejectMob({ weights: value }, "weights");
+    rejectMob({ phases: [{ id: "first", weights: value }] }, "phases[0].weights");
+  }
+  rejectMob({ weights: { charge: 1 } }, "weights.charge");
+  rejectMob({ phases: [{ id: "first", weights: { attack: 1 } }] }, "phases[0].weights.attack");
+});
+
 test("reject ambiguous phase order or invalid skill dependencies", () => {
   rejectMob({ phases: [{ id: "a", threshold: 0.9 }] }, "phases[0].threshold");
   rejectMob({ phases: [{ id: "a" }, { id: "b" }] }, "phases[1].threshold");

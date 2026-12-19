@@ -36,8 +36,28 @@ mobs:
 | assistRadius | 0 | 同阵营协助半径，整数 0–128。0 关闭主动分享，非零时向附近同阵营友军分享一半新增仇恨 |
 | keepDistance | 0 | 主动后撤的距离阈值，0 至 sight，0 关闭后撤 |
 | bossBar | false | 是否显示首领血条，布尔值 |
+| weights | 各项 1 | 动作评分倍率，阶段可以逐项覆盖 |
 | phases | 单个 default 阶段 | 非空列表，按生命阈值降序 |
 | drops | 空列表 | 独立概率掉落，替换原版掉落并清零经验 |
+
+## 动作评分倍率
+
+模板和阶段均可填写 `weights`。每个值在 0 至 10 之间，乘以该动作的基础评分。可选键为 `melee`（近战）、`cast`（施法）、`approach`（接近）、`retreat`（后撤）和 `wait`（等待）。倍率为 0 会禁用对应候选。距离、视线和冷却等限制仍然生效。没有可用动作时仍会等待。归位由生命周期决定。
+
+模板未填的倍率默认为 1。每个阶段独立继承模板的值。下例在生命降至 40% 时提高近战评分，恢复模板的接近倍率和默认等待倍率。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    weights: {approach: 1.2}
+    phases:
+      - id: opening
+        weights: {approach: 0.9, wait: 0.5}
+      - id: pressure
+        threshold: 0.4
+        weights: {melee: 2}
+```
 
 ## 阶段与技能依赖
 

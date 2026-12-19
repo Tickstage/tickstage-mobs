@@ -83,7 +83,12 @@ public final class Brain {
     }
 
     public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy) {
+        return step(tick, homeDistance, observations, policy, Weights.DEFAULT);
+    }
+
+    public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy, Weights weights) {
         if (terminal()) return fixed(Action.WAIT, "terminal");
+        Objects.requireNonNull(weights, "weights");
         nonNegative(homeDistance, "homeDistance");
         Objects.requireNonNull(observations, "observations");
         Objects.requireNonNull(policy, "policy");
@@ -116,7 +121,7 @@ public final class Brain {
         state = State.COMBAT;
         target = best.id();
         lastVisible = tick;
-        return choose(best.distance(), policy);
+        return choose(best, policy, weights);
     }
 
     public void reset() { if (!terminal()) enter(State.IDLE); }
@@ -164,23 +169,33 @@ public final class Brain {
         return new Decision(action, target, List.of(new Score(action, 1, reason)));
     }
 
-    private Decision choose(double distance, Policy p) {
+    private static Score score(Action action, double base, double weight, String reason) {
+        if (weight == 0) return new Score(action, 0, "disabled");
+        if (base == 0 || weight == 1) return new Score(action, base, reason);
+        return new Score(action, base * weight, reason + "*" + weight);
+    }
+
+    private Decision choose(Seen selected, Policy p, Weights weights) {
+        double distance = selected.distance();
         boolean tooClose = distance < p.keepDistance();
         boolean meleeRange = distance <= p.meleeReach();
         boolean castRange = p.castRange() > 0 && distance <= p.castRange();
-        boolean moveCloser = !tooClose && !meleeRange && !(castRange && (p.castReady() || p.keepDistance() > 0));
+        boolean holdForCast = weights.cast() > 0 && castRange && (p.castReady() || p.keepDistance() > 0);
+        boolean moveCloser = !tooClose && !meleeRange && !holdForCast;
         var scores = List.of(
-                new Score(Action.RETREAT, tooClose ? 1 : 0, tooClose ? "inside_buffer" : "safe_distance"),
-                new Score(Action.CAST, castRange && p.castReady() ? 0.95 : 0,
+                score(Action.RETREAT, tooClose ? 1 : 0, weights.retreat(),
+                        tooClose ? "inside_buffer" : "safe_distance"),
+                score(Action.CAST, castRange && p.castReady() ? 0.95 : 0, weights.cast(),
                         !castRange ? "out_of_range" : p.castReady() ? "cast_ready" : "unavailable"),
-                new Score(Action.MELEE, meleeRange && p.meleeReady() ? 0.9 : 0,
+                score(Action.MELEE, meleeRange && p.meleeReady() ? 0.9 : 0, weights.melee(),
                         !meleeRange ? "out_of_range" : p.meleeReady() ? "melee_ready" : "cooldown"),
-                new Score(Action.APPROACH, moveCloser ? 0.5 + 0.3 * distance / Math.max(1, p.leashRadius()) : 0,
-                        moveCloser ? "close_distance" : "in_position"),
-                new Score(Action.WAIT, 0.1, "fallback"));
+                score(Action.APPROACH, moveCloser ? 0.5 + 0.3 * distance / Math.max(1, p.leashRadius()) : 0,
+                        weights.approach(), moveCloser ? "close_distance" : "in_position"),
+                score(Action.WAIT, 0.1, weights.waitWeight(), "fallback"));
         Score winner = scores.getFirst();
         for (var candidate : scores) if (candidate.value() > winner.value()) winner = candidate;
-        return new Decision(winner.action(), target, scores);
+        // A compulsory no-op remains safe even when the author disabled voluntary waiting.
+        return new Decision(winner.value() > 0 ? winner.action() : Action.WAIT, target, scores);
     }
 
     private static void checkDecay(double value) {

@@ -124,7 +124,7 @@ final class Actor {
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
                 spec.keepDistance(), current.skillRange(), ticket == null && tick >= nextAttack, ready, spec.threatDecay(), spec.switchRatio());
-        last = brain.step(tick, at.distance(home), observed, policy);
+        last = brain.step(tick, at.distance(home), observed, policy, current.weights());
         var state = brain.state();
         if (before != state) {
             nextPath = 0;

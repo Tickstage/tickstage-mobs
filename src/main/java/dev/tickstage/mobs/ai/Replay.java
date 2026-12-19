@@ -23,6 +23,7 @@ public final class Replay {
     static void run(List<String> lines, PrintStream out) {
         Policy policy = null;
         Brain brain = null;
+        Weights weights = Weights.DEFAULT;
         int steps = 0;
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i).split("#", 2)[0].strip();
@@ -39,6 +40,11 @@ public final class Replay {
                     continue;
                 }
                 switch (cols[0]) {
+                    case "weights" -> {
+                        require(cols.length == 6, "Expected weights melee cast approach retreat wait");
+                        weights = new Weights(number(cols[1]), number(cols[2]), number(cols[3]),
+                                number(cols[4]), number(cols[5]));
+                    }
                     case "damage" -> {
                         require(cols.length == 4, "Expected damage tick uuid amount");
                         brain.damage(Long.parseLong(cols[1]), UUID.fromString(cols[2]), number(cols[3]));
@@ -57,7 +63,7 @@ public final class Replay {
                         var current = new Policy(policy.aggroRadius(), policy.leashRadius(), policy.loseSightTicks(),
                                 policy.meleeReach(), policy.keepDistance(), policy.castRange(), flag(cols[3]),
                                 flag(cols[4]), policy.threatDecay(), policy.switchRatio());
-                        var decision = brain.step(Long.parseLong(cols[1]), number(cols[2]), seen, current);
+                        var decision = brain.step(Long.parseLong(cols[1]), number(cols[2]), seen, current, weights);
                         String target = decision.target() == null ? "-" : decision.target().toString();
                         out.println("tick=" + cols[1] + " state=" + brain.state() + " action=" + decision.action()
                                 + " target=" + target + " threat=" + new TreeMap<>(brain.threat()) + " trace=" + decision.trace());

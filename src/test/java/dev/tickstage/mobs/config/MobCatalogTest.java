@@ -2,6 +2,7 @@ package dev.tickstage.mobs.config;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.tickstage.mobs.ai.Weights;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.bukkit.Material;
@@ -47,10 +48,32 @@ class MobCatalogTest {
         assertTrue(mob.phases().getFirst().skill().isEmpty());
         assertEquals(0, mob.phases().getFirst().skillRange());
         assertEquals("enemy", mob.phases().getFirst().target());
+        assertEquals(Weights.DEFAULT, mob.phases().getFirst().weights());
         assertEquals("neutral", mob.faction());
         assertFalse(mob.bossBar());
         assertEquals(0, mob.keepDistance());
         assertEquals(0, mob.assistRadius());
+    }
+
+    @Test void phaseWeightsOverlayTemplateIndependently() throws Exception {
+        var phases = load("""
+                mobs:
+                  demo:
+                    entity: HUSK
+                    weights: {approach: 0.2, retreat: 3, melee: 0, wait: 1.5}
+                    phases:
+                      - {id: first, weights: {melee: 10, cast: 2}}
+                      - {id: next, threshold: 0.6, weights: {wait: 0}}
+                      - {id: last, threshold: 0.2}
+                """).mobs().get("demo").phases();
+        assertEquals(new Weights(10, 2, 0.2, 3, 1.5), phases.get(0).weights());
+        assertEquals(new Weights(0, 1, 0.2, 3, 0), phases.get(1).weights());
+        assertEquals(new Weights(0, 1, 0.2, 3, 1.5), phases.get(2).weights());
+    }
+
+    @Test void defaultPhaseInheritsWeights() throws Exception {
+        var mob = load("mobs: {test: {entity: HUSK, weights: {melee: 2}}}").mobs().get("test");
+        assertEquals(new Weights(2, 1, 1, 1, 1), mob.phases().getFirst().weights());
     }
 
     @Test void groupControlsAndSkillTargets() throws Exception {
@@ -88,6 +111,13 @@ class MobCatalogTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "mobs: {} | mobs",
+            "mobs: {guard: {entity: HUSK, weights: 1}} | guard.weights",
+            "mobs: {guard: {entity: HUSK, weights: {spell: 1}}} | guard.weights.spell",
+            "mobs: {guard: {entity: HUSK, weights: {cast: .nan}}} | guard.weights.cast",
+            "mobs: {guard: {entity: HUSK, weights: {melee: -1}}} | guard.weights.melee",
+            "mobs: {guard: {entity: HUSK, phases: [{id: a, weights: [1]}]}} | phases[0].weights",
+            "mobs: {guard: {entity: HUSK, phases: [{id: a, weights: {wait: 11}}]}} | phases[0].weights.wait",
+            "mobs: {guard: {entity: HUSK, phases: [{id: a, weights: {wait: false}}]}} | phases[0].weights.wait",
             "mobs: {guard: {entity: HUSK, faction: Wrong}} | guard.faction",
             "mobs: {guard: {entity: HUSK, bossBar: 42}} | guard.bossBar",
             "mobs: {guard: {entity: HUSK, keepDistance: 19}} | guard.keepDistance",

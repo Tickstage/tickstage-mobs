@@ -29,6 +29,14 @@ class ReplayTest {
         assertEquals(4, first.lines().count());
     }
 
+    @Test void updatesWeightsWithoutResettingCombat() {
+        String result = replay(POLICY, "weights 2 1 1 1 1", "step 1 0 1 1 COMBAT MELEE * " + A + ":1:1",
+                "weights 0 1 1 1 1", "step 2 0 1 1 COMBAT CAST * " + A + ":1:1",
+                "step 3 0 1 0 COMBAT WAIT * " + A + ":1:1");
+        assertEquals(3, result.lines().count());
+        assertThrows(IllegalArgumentException.class, () -> replay(POLICY, "weights 1 1 1 1 -1"));
+    }
+
     @Test void rejectsBrokenAssertionsWithSourceLocation() {
         var error = assertThrows(IllegalArgumentException.class,
                 () -> replay(POLICY, "", "step 0 0 1 0 IDLE CAST -"));

@@ -30,7 +30,11 @@ const catalog = defineMobs({
       health: 50,
       sight: 16,
       leash: 24,
-      phases: [{ id: "patrol" }],
+      weights: { approach: 1.2, melee: 1 },
+      phases: [
+        { id: "patrol" },
+        { id: "pressure", threshold: 0.4, weights: { melee: 2 } },
+      ],
     },
   },
   spawns: {
@@ -54,9 +58,12 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | reach、sight、leash | 近战距离 ≤ 视野 ≤ 归位半径，单位为格 |
 | faction、assistRadius | 阵营使用 ID 格式，支援半径为 0 到 128 的整数 |
 | keepDistance、bossBar | 期望距离不超过视野，首领血条开关使用布尔值 |
+| weights | 模板及阶段可配置 melee、cast、approach、retreat、wait，分别对应近战、施法、接近、后撤、等待。倍率为 0 到 10 的有限数，默认 1，0 禁用该候选。所有动作都不可用时仍会等待 |
 | phases | 首段 threshold 为 1，之后严格递减且大于 0。每段 id 唯一 |
 | skill、skillLevel、skillRange、target | 后三项需要同阶段提供已注册的 skill。目标为 enemy、point 或 self，须与 Skill 定义一致。距离不超过视野且至多 64 格 |
 | drops | material 使用 Paper Material 名称，amount 为 1 到 64 的整数，chance 为 0 到 1 的概率 |
 | spawns | 每个固定刷怪点必须引用同一份配置中的已有模板，完整填写 world、x、y、z |
+
+阶段按字段继承模板倍率。上例进入 pressure 后近战倍率为 2，接近倍率仍为 1.2。SDK 仅导出显式配置的字段，继承由服务端解析。倍率不改变射程和冷却等条件。
 
 Node.js 直接运行会擦除类型标记，不会替你做静态类型检查。SDK 运行时验证字段、范围和引用。具体物品是否存在、堆叠上限、世界与技能服务是否可用，仍以 Paper 的实际校验或运行结果为准。

@@ -1,7 +1,11 @@
 const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON"] as const;
 const targets = ["enemy", "point", "self"] as const;
 
+const weightKeys = ["melee", "cast", "approach", "retreat", "wait"] as const;
+export type Weights = Readonly<Partial<Record<typeof weightKeys[number], number>>>;
+
 export interface Phase {
+  weights?: Weights;
   id: string;
   threshold?: number;
   speedMultiplier?: number;
@@ -34,6 +38,7 @@ export interface Mob {
   assistRadius?: number;
   keepDistance?: number;
   bossBar?: boolean;
+  weights?: Weights;
   phases?: readonly Phase[];
   drops?: readonly Drop[];
 }
@@ -89,10 +94,17 @@ function range(value: number | undefined, path: string, min: number, max: number
     path, "expected " + (integer ? "integer " : "") + "in [" + min + ", " + max + "]");
 }
 
+function validateWeights(weights: Weights | undefined, path: string) {
+  if (weights === undefined) return;
+  mapping(weights, path, weightKeys);
+  for (const key of weightKeys) range(weights[key], path + "." + key, 0, 10);
+}
+
 function validateMob(mob: Mob, path: string) {
   mapping(mob, path, ["name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
-    "assistRadius", "keepDistance", "bossBar"]);
+    "assistRadius", "keepDistance", "bossBar", "weights"]);
+  validateWeights(mob.weights, path + ".weights");
   check(entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");
   range(mob.health, path + ".health", 0.1, 1024);
@@ -117,7 +129,8 @@ function validateMob(mob: Mob, path: string) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "skill", "target", "skillLevel", "skillRange"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "skill", "target", "skillLevel", "skillRange", "weights"]);
+    validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
     seen.add(phase.id);

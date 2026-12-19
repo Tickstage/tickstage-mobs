@@ -1,5 +1,6 @@
 package dev.tickstage.mobs.config;
 
+import dev.tickstage.mobs.ai.Weights;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -80,18 +81,19 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
         double sight = number("sight", 18, reach, 128);
+        Weights baseWeights = weights(Weights.DEFAULT);
         var phases = new ArrayList<Phase>();
         var ids = new HashSet<String>();
         if (!values.containsKey("phases")) {
-            phases.add(new Phase("default", 1, 1, "", 1, 0));
+            phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target");
+                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -107,7 +109,8 @@ record CatalogReader(String path, Map<?, ?> values) {
                 phases.add(new Phase(name, threshold, phase.number("speedMultiplier", 1, 0.05, 5),
                         hasSkill ? phase.id("skill", phase.text("skill", null)) : "",
                         phase.integer("skillLevel", 1, 1, 1000),
-                        hasSkill ? phase.number("skillRange", Math.min(12, sight), 0.1, Math.min(64, sight)) : 0, target));
+                        hasSkill ? phase.number("skillRange", Math.min(12, sight), 0.1, Math.min(64, sight)) : 0,
+                        target, phase.weights(baseWeights)));
             }
             if (phases.isEmpty()) throw bad("phases", "expected at least one phase");
         }
@@ -128,6 +131,17 @@ record CatalogReader(String path, Map<?, ?> values) {
                 flag("bossBar"), integer("assistRadius", 0, 0, 128));
     }
 
+    private Weights weights(Weights base) {
+        if (!values.containsKey("weights")) return base;
+        var row = child("weights");
+        row.keys("melee", "cast", "approach", "retreat", "wait");
+        return new Weights(row.number("melee", base.melee(), 0, 10),
+                row.number("cast", base.cast(), 0, 10),
+                row.number("approach", base.approach(), 0, 10),
+                row.number("retreat", base.retreat(), 0, 10),
+                row.number("wait", base.waitWeight(), 0, 10));
+    }
+
     private SpawnPoint spawn(String id, Map<String, MobTemplate> mobs) {
         keys("mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange");
         String mob = text("mob", null);
@@ -138,13 +152,12 @@ record CatalogReader(String path, Map<?, ?> values) {
                 integer("limit", 1, 1, 128), number("activationRange", 32, 1, 128));
     }
 
-    private ConfigurationSection section(String key) {
-        if (values.get(key) instanceof ConfigurationSection section) return section;
-        throw bad(key, "expected a mapping");
-    }
-
     private CatalogReader child(String key) {
-        return new CatalogReader(path + "." + key, section(key).getValues(false));
+        // Bukkit returns configuration sections outside lists and maps inside lists.
+        Object value = values.get(key);
+        if (value instanceof ConfigurationSection section) value = section.getValues(false);
+        if (value instanceof Map<?, ?> map) return new CatalogReader(path + "." + key, map);
+        throw bad(key, "expected a mapping");
     }
 
     private List<CatalogReader> rows(String key) {

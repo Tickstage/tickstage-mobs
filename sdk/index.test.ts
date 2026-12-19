@@ -305,3 +305,62 @@ test("behavior caps total occurrences and depth including root independently per
   cycle.selector.push(cycle);
   rejectMob({ behavior: cycle }, "behavior" + ".selector[0]".repeat(8));
 });
+
+test("inheritance preserves forward references and only exports authored fields", () => {
+  const catalog = defineMobs({ mobs: {
+    child: { extends: "pack:base", growth: { minLevel: 8 }, movement: { investigate: true }, sight: 8 },
+    elite: { extends: "child", entity: "VINDICATOR", growth: { eliteChance: 1, eliteDamage: 10 } },
+    "pack:base": { entity: "HUSK", sight: 14, movement: { strafeRadius: 12 }, growth: { minLevel: 2, maxLevel: 4 } },
+  }, spawns: { gate: { mob: "child", world: "world", x: 0, y: 60, z: 0 } } });
+  const yaml = mobsYaml(catalog);
+  assert.match(yaml, /"child":\s+"extends": "pack:base"/);
+  assert.equal(yaml.match(/"entity":/g)?.length, 2);
+  assert.equal(yaml.match(/"strafeRadius":/g)?.length, 1);
+  assert.equal(yaml.match(/"maxLevel":/g)?.length, 1);
+  assert.equal(Object.hasOwn(catalog.mobs.child, "entity"), false);
+});
+
+test("inheritance validates merged fields and rejects invalid references", () => {
+  for (const parent of ["unknown", "constructor", "bad/name", ["one", "two"], null])
+    rejectMob({ extends: parent }, "extends");
+  assert.throws(() => defineMobs({ mobs: { one: { extends: "two" }, two: { extends: "one" } } }),
+    /mobs.one.extends: cyclic/);
+  assert.throws(() => defineMobs({ mobs: {
+    child: { extends: "base", sight: 8 },
+    base: { entity: "HUSK", movement: { strafeRadius: 12 } },
+  } }), /mobs.child.movement.strafeRadius:/);
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "HUSK", sight: 8 },
+    child: { extends: "base", phases: [{ id: "x", skills: [{ id: "one", range: 9 }] }] },
+  } }), /mobs.child.phases\[0\].skills\[0\].range:/);
+  assert.throws(() => defineMobs({ mobs: { broken: {} } } as unknown as Catalog), /mobs.broken.entity:/);
+});
+
+test("depth is bounded even when parent definitions precede children", () => {
+  const mobs: Record<string, Mob> = { m1: { entity: "HUSK" } };
+  for (let i = 2; i <= 16; i++) mobs["m" + i] = { extends: "m" + (i - 1) };
+  defineMobs({ mobs });
+  mobs.m17 = { extends: "m16" };
+  assert.throws(() => defineMobs({ mobs }), /mobs.m17.extends: inheritance depth/);
+  assert.throws(() => defineMobs({ mobs: Object.fromEntries(Object.entries(mobs).reverse()) }),
+    /mobs.m17.extends: inheritance depth/);
+});
+
+test("growth supports fixed levels, capped attributes and inclusive bounds", () => {
+  const yaml = mobsYaml({ mobs: {
+    fixed: { entity: "HUSK", growth: { minLevel: 1000, healthPerLevel: 100, damagePerLevel: 100,
+      eliteChance: 1, eliteHealth: 10, eliteDamage: 10 } },
+    ranged: { extends: "fixed", growth: { minLevel: 1, maxLevel: 1000, healthPerLevel: 0,
+      damagePerLevel: 0.125, eliteChance: 0, eliteHealth: 1, eliteDamage: 1 } },
+  } });
+  assert.equal(yaml.match(/"maxLevel":/g)?.length, 1);
+  assert.match(yaml, /"damagePerLevel": 0.125/);
+  for (const [field, invalid] of Object.entries({
+    minLevel: [0, 1001, 1.5], maxLevel: [0, 1.5, 1001],
+    healthPerLevel: [-1, 100.01, NaN], damagePerLevel: [-1, 101, Infinity],
+    eliteChance: [-1, 1.1, false], eliteHealth: [0, 10.1, "1"], eliteDamage: [0.5, 11, null],
+    unknown: [1],
+  })) for (const value of invalid) rejectMob({ growth: { [field]: value } }, "growth." + field);
+  rejectMob({ growth: { minLevel: 2, maxLevel: 1 } }, "growth.maxLevel");
+  rejectMob({ growth: true }, "growth");
+});

@@ -112,3 +112,67 @@ const phase: Phase = {
 在仓库根目录执行 `node sdk/tactics.ts ./tactics-output`。该命令生成 `tactics-output/mobs.yml`，拒绝覆盖已有文件。模板 `demo:tactics` 需要服务器已加载 Tickstage Skill 及 `ember_bolt`、`frost_circle`。请先查看 [Skill 接入条件](../docs/skill.md)，在测试服合并模板并运行 `/tmobs validate` 和 `/tmobs reload`。
 
 将怪物生成在距离可攻击玩家约 8 到 10 格的位置，用 `/tmobs trace <uuid>` 观察动作与施法结果。首阶段使用火矢，最小间隔 180 tick。霜冻法阵在火矢后的 60 tick 窗口内可选，目标是地面。两次起手之间可观察绕行，遮挡视线后可以检查最后可见位置的搜索行为。生命从 60 降至 24 或更低且仍存活时，进入仅近战的 pressure 阶段。
+
+## 反应式行为树
+
+在怪物模板设置可选的 `behavior`。每次决策从根节点重新评估，最多 64 个节点，根深度为 1，最大深度为 8。树没有选出可执行动作时，沿用原有评分结果。省略 `behavior` 可继续只用评分决策。
+
+```ts
+import type { Behavior } from "./index.ts";
+
+const behavior: Behavior = {
+  selector: [
+    { sequence: [
+      { event: "damaged" },
+      { condition: { field: "health", op: "le", value: 0.4 } },
+      { action: "retreat" },
+    ] },
+    { sequence: [
+      { condition: { field: "distance", op: "le", value: 2 } },
+      { action: "melee" },
+    ] },
+  ],
+};
+```
+
+每个节点只能有一个键。根节点可用 `selector`、`sequence` 或 `action`。
+
+- `selector` 为非空列表，按顺序尝试分支，选择第一个可执行动作。每个分支与根节点采用相同规则。
+- `sequence` 为非空列表，最后一项是动作或子树，之前各项只能是 `condition` 或 `event`，全部通过才会尝试最后一项。
+- `condition` 包含 `field`、`op` 和有限数值 `value`。字段支持生命比例 `health`、目标距离 `distance`、战斗时长 `combatTicks`，也可以读取 `mob.*`、`combat.*`、`phase.*` 变量。变量名以小写字母开头，可包含小写字母、数字、点、下划线和连字符，最多 48 个字符。比较符 `lt`、`le`、`eq`、`ne`、`ge`、`gt` 分别代表小于、小于等于、等于、不等于、大于等于、大于。
+- `event` 可选 `engage`、`damaged`、`phaseChange`、`targetChange` 或 `released`。
+- `action` 可选 `melee`、`cast`、`approach`、`retreat` 或 `wait`。攻击和移动仍需满足当前距离、冷却等条件。上例要让后撤生效，模板需设置大于 0 的 `keepDistance`，且目标进入该距离。
+
+## 模板继承与成长
+
+在 `mobs` 中用 `extends` 引用同一份配置里的一个父模板。可以先声明子模板。根模板必须填写 `entity`，子模板可以继承或覆盖。根深度为 1，最多 16 层，不允许缺失引用或循环继承。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    veteran: {
+      extends: "guard",
+      growth: { minLevel: 5, eliteChance: 0.2, eliteHealth: 1.5 },
+    },
+    guard: {
+      entity: "HUSK",
+      health: 40,
+      damage: 4,
+      growth: { minLevel: 1, maxLevel: 3, healthPerLevel: 2 },
+    },
+  },
+});
+```
+
+子模板按顶层字段覆盖。设置 `growth`、`weights`、`movement`、`behavior`、`phases` 或 `drops` 会替换整个对应字段。上例中 veteran 继承基础生命 40 和基础伤害 4，固定为 5 级。由于替换了整个 growth，生命每级增量回到默认值 0，精英生命为 60。SDK 校验合并后的模板，导出时保留原始继承关系。
+
+| growth 字段 | 默认值与范围 |
+|---|---|
+| minLevel、maxLevel | 整数 1 到 1000，最小等级默认 1，最大等级默认为最小等级，不能更小 |
+| healthPerLevel、damagePerLevel | 每级生命和伤害增量，默认 0，范围 0 到 100 |
+| eliteChance | 精英概率，默认 0，范围 0 到 1 |
+| eliteHealth、eliteDamage | 精英生命和伤害倍率，默认 1，范围 1 到 10 |
+
+属性按 `(基础值 + (等级 - 1) × 每级增量) × 倍率` 计算。普通个体倍率为 1。最终生命上限为 1024，伤害上限为 2048。

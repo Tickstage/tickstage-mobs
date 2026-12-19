@@ -125,21 +125,23 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 || at.getY() < at.getWorld().getMinHeight() || at.getY() >= at.getWorld().getMaxHeight())
             throw new IllegalArgumentException("Expected a loaded position inside the world");
         Class<? extends Mob> type = Objects.requireNonNull(spec.entity().getEntityClass()).asSubclass(Mob.class);
+        Growth.Roll roll = spec.growth().roll(spec.health(), spec.damage(), ThreadLocalRandom.current());
+        var traits = new Traits(roll.level(), roll.elite(), roll.health(), roll.damage());
         Mob mob = at.getWorld().spawn(at, type, entity -> {
             entity.setPersistent(false);
             entity.setRemoveWhenFarAway(false);
             entity.setCanPickupItems(false);
-            entity.customName(Component.text(spec.name()));
+            entity.customName(Component.text(Actor.display(spec.name(), traits)));
             entity.setCustomNameVisible(true);
-            Objects.requireNonNull(entity.getAttribute(Attribute.MAX_HEALTH)).setBaseValue(spec.health());
-            entity.setHealth(spec.health());
+            Objects.requireNonNull(entity.getAttribute(Attribute.MAX_HEALTH)).setBaseValue(traits.maxHealth());
+            entity.setHealth(traits.maxHealth());
             if (entity instanceof Zombie zombie) zombie.setAdult();
         });
         if (!mob.isValid()) throw new IllegalArgumentException("Spawn cancelled");
         try {
             Bukkit.getMobGoals().removeAllGoals(mob);
             mob.setTarget(null);
-            var actor = new Actor(mob, spec, point, skills);
+            var actor = new Actor(mob, spec, point, skills, traits);
             actor.nextStep = tick + actors.size() % 5;
             actors.put(actor.id(), actor);
             notify(SPAWN, actor);
@@ -214,6 +216,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             pendingCleanup.remove(id);
             skills.clearOwned(id);
         }
+    }
+
+    @Override public Optional<Traits> traits(UUID id) {
+        return Optional.ofNullable(actors.get(id)).map(actor -> actor.traits);
     }
 
     @Override public Optional<Snapshot> inspect(UUID id) {

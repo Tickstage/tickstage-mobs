@@ -7,6 +7,8 @@ import org.bukkit.Location;
 public interface MobsApi {
     record Snapshot(UUID id, String template, String state, String phase, UUID target,
                     double health, long encounter, String action, String castResult) {}
+    record Traits(int level, boolean elite, double maxHealth, double meleeDamage) {}
+    Optional<Traits> traits(UUID id);
     enum Scope { MOB, COMBAT, PHASE }
     Set<String> templates();
     UUID summon(UUID owner, String template, Location location);

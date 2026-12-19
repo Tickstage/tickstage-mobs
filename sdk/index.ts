@@ -57,10 +57,25 @@ export interface Movement {
   repathTicks?: number;
 }
 
-export interface Mob {
+export interface Growth {
+  minLevel?: number;
+  maxLevel?: number;
+  healthPerLevel?: number;
+  damagePerLevel?: number;
+  eliteChance?: number;
+  eliteHealth?: number;
+  eliteDamage?: number;
+}
+
+export type Mob = MobFields & (
+  | { extends?: never; entity: typeof entities[number] }
+  | { extends: string; entity?: typeof entities[number] }
+);
+
+interface MobFields {
   behavior?: Behavior;
   movement?: Movement;
-  entity: typeof entities[number];
+  growth?: Growth;
   name?: string;
   health?: number;
   speed?: number;
@@ -227,13 +242,27 @@ function validateBehavior(root: Behavior, path: string) {
   visit(root, path, 1, false);
 }
 
+function validateGrowth(growth: Growth | undefined, path: string) {
+  if (growth === undefined) return;
+  mapping(growth, path, ["minLevel", "maxLevel", "healthPerLevel", "damagePerLevel",
+    "eliteChance", "eliteHealth", "eliteDamage"]);
+  range(growth.minLevel, path + ".minLevel", 1, 1000, true);
+  range(growth.maxLevel, path + ".maxLevel", growth.minLevel ?? 1, 1000, true);
+  range(growth.healthPerLevel, path + ".healthPerLevel", 0, 100);
+  range(growth.damagePerLevel, path + ".damagePerLevel", 0, 100);
+  range(growth.eliteChance, path + ".eliteChance", 0, 1);
+  range(growth.eliteHealth, path + ".eliteHealth", 1, 10);
+  range(growth.eliteDamage, path + ".eliteDamage", 1, 10);
+}
+
 function validateMob(mob: Mob, path: string) {
-  mapping(mob, path, ["name", "entity", "health", "speed", "damage", "reach", "attackTicks",
+  mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
     "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior"]);
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
-  check(entities.includes(mob.entity), path + ".entity", "unsupported entity");
+  validateGrowth(mob.growth, path + ".growth");
+  check(mob.entity !== undefined && entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");
   range(mob.health, path + ".health", 0.1, 1024);
   range(mob.speed, path + ".speed", 0.05, 5);
@@ -294,15 +323,37 @@ function validateMob(mob: Mob, path: string) {
   }
 }
 
+// Only validation sees merged templates. Preserve the original inheritance declarations in YAML.
+function validateTemplates(mobs: Catalog["mobs"]) {
+  for (const [name, mob] of Object.entries(mobs)) {
+    const path = "mobs." + name;
+    id(name, path);
+    mapping(mob, path);
+    if (mob.extends !== undefined) {
+      id(mob.extends, path + ".extends");
+      check(Object.hasOwn(mobs, mob.extends), path + ".extends", "unknown parent");
+    }
+  }
+  for (const [name, mob] of Object.entries(mobs)) {
+    const path = "mobs." + name;
+    let merged = mob;
+    const seen = new Set([name]);
+    for (let parent = mob.extends; parent !== undefined; parent = mobs[parent].extends) {
+      check(!seen.has(parent), path + ".extends", "cyclic inheritance");
+      check(seen.size < 16, path + ".extends", "inheritance depth exceeds 16");
+      seen.add(parent);
+      merged = { ...mobs[parent], ...merged };
+    }
+    validateMob(merged, path);
+  }
+}
+
 /** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
   mapping(catalog, "root", ["mobs", "spawns"]);
   mapping(catalog.mobs, "mobs");
   check(Object.keys(catalog.mobs).length > 0, "mobs", "expected at least one template");
-  for (const [key, mob] of Object.entries(catalog.mobs)) {
-    id(key, "mobs." + key);
-    validateMob(mob, "mobs." + key);
-  }
+  validateTemplates(catalog.mobs);
   if (catalog.spawns !== undefined) mapping(catalog.spawns, "spawns");
   for (const [key, point] of Object.entries(catalog.spawns ?? {})) {
     const p = "spawns." + key;

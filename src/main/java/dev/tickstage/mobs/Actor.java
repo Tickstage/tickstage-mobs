@@ -14,6 +14,8 @@ final class Actor {
     final Mob mob;
     final Memory memory = new Memory();
     final MobTemplate spec;
+    final MobsApi.Traits traits;
+    private final String displayName;
     final String spawner;
     final Brain brain;
     final Reaction reaction;
@@ -34,18 +36,27 @@ final class Actor {
     long nextStep;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits) {
         this.mob = mob;
         this.spec = spec;
+        this.traits = traits;
+        displayName = display(spec.name(), traits);
         this.spawner = spawner;
         this.skills = skills;
         home = mob.getLocation();
         navigation = new GroundNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
-        bar = spec.bossBar() ? Bukkit.createBossBar(spec.name(), BarColor.RED, BarStyle.SOLID) : null;
+        bar = spec.bossBar() ? Bukkit.createBossBar(displayName, BarColor.RED, BarStyle.SOLID) : null;
         reaction = new Reaction(spec.behavior());
         brain = new Brain(spec.threatDecay());
     }
+
+    static String display(String pattern, MobsApi.Traits traits) {
+        return pattern.replace("{level}", Integer.toString(traits.level()))
+                .replace("{elite}", traits.elite() ? "★" : "");
+    }
+
+    String describe() { return snapshot() + " " + traits; }
 
     UUID id() { return mob.getUniqueId(); }
     MobsApi.Snapshot snapshot() {
@@ -54,7 +65,7 @@ final class Actor {
     }
 
     String trace() {
-        return snapshot() + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
+        return describe() + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
                 + " pool=" + planner.trace();
@@ -81,7 +92,7 @@ final class Actor {
         resetPlan();
         nextAttack = nextCast = 0;
         lastSeen = null;
-        mob.setHealth(spec.health());
+        mob.setHealth(traits.maxHealth());
     }
 
     void hide() {
@@ -130,7 +141,7 @@ final class Actor {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
-        if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
+        if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), traits.maxHealth())) {
             memory.nextPhase();
             reaction.signal("phaseChange");
             skills.cancel(id());
@@ -156,7 +167,7 @@ final class Actor {
         last = brain.step(tick, at.distance(home), observed, policy, current.weights(), seen -> {
             if (ticket != null || tick < nextCast || current.skills().isEmpty() || current.weights().cast() == 0)
                 return false;
-            selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / spec.health()),
+            selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / traits.maxHealth()),
                     current.skills(), skill -> skills.cooldownRemaining(id(), skill));
             return selected != null;
         });
@@ -186,7 +197,7 @@ final class Actor {
             for (var seen : observed) {
                 if (seen.visible() && seen.id().equals(original.target())) {
                     evaluated = true;
-                    last = reaction.apply(original, Math.min(1, mob.getHealth() / spec.health()),
+                    last = reaction.apply(original, Math.min(1, mob.getHealth() / traits.maxHealth()),
                             seen.distance(), tick - engagedAt, memory);
                     explicitWait = last != original && last.action() == Brain.Action.WAIT;
                     break;
@@ -201,8 +212,8 @@ final class Actor {
             return true;
         }
         if (bar != null && state == Brain.State.COMBAT) {
-            bar.setTitle(spec.name() + " · " + current.id());
-            bar.setProgress(Math.clamp(mob.getHealth() / spec.health(), 0, 1));
+            bar.setTitle(displayName + " · " + current.id());
+            bar.setProgress(Math.clamp(mob.getHealth() / traits.maxHealth(), 0, 1));
             Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
@@ -255,7 +266,7 @@ final class Actor {
             nextAttack = tick + spec.attackTicks();
             attacks++;
             mob.swingMainHand();
-            target.damage(spec.damage(), mob);
+            target.damage(traits.meleeDamage(), mob);
         } else if (last.action() == Brain.Action.CAST && selected != null
                 && distance >= selected.minRange() && distance <= selected.range()) {
             submitted = tick;

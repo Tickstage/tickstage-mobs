@@ -20,7 +20,9 @@ mobs:
 
 | 字段 | 默认值 | 约束与用途 |
 |---|---|---|
-| entity | 必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
+| extends | 省略 | 单个父模板 ID |
+| growth | 省略 | 生成时确定等级、精英状态、最大生命与近战伤害 |
+| entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
 | name | 模板 ID | 非空显示名 |
 | health | 20 | 最大生命，0.1–1024 |
 | speed | 1 | 导航速度倍率，0.05–5 |
@@ -38,8 +40,44 @@ mobs:
 | movement | 见下表 | 战斗侧移、丢失视线后的搜索与寻路间隔 |
 | bossBar | false | 是否显示首领血条，布尔值 |
 | weights | 各项 1 | 动作评分倍率，阶段可以逐项覆盖 |
+| behavior | 省略 | 可选反应式行为树，未选中动作时沿用评分结果 |
 | phases | 单个 default 阶段 | 非空列表，按生命阈值降序 |
 | drops | 空列表 | 独立概率掉落，替换原版掉落并清零经验 |
+
+## 模板继承与等级成长
+
+`extends` 引用同一文件中的父模板，允许先写子模板。每个模板最多指定一个父模板，根模板深度为 1，整条继承链最多 16 层。缺少父模板、循环继承或展开后字段不合法都会导致校验失败。父模板本身也要能独立生成。
+
+子模板按顶层字段继承。对子模板显式填写的 `growth`、`weights`、`movement`、`behavior`、`phases` 和 `drops` 等嵌套字段，整段替换父模板配置。先合并显式值，再应用默认值。未显式指定名称的继承链中，每个模板以自己的 ID 为默认名称。
+
+```yaml
+mobs:
+  veteran:
+    extends: guard
+    name: 资深守卫
+    growth:
+      minLevel: 3
+      healthPerLevel: 5
+      damagePerLevel: 1
+      eliteChance: 0.2
+      eliteHealth: 1.5
+      eliteDamage: 2
+  guard:
+    entity: HUSK
+    health: 40
+    damage: 4
+```
+
+上例的资深守卫固定为 3 级。普通个体有 50 点最大生命和 6 点基础近战伤害，20% 概率生成精英个体，分别提高到 75 和 12。生成后等级与精英身份保持不变，脱战重置不重新抽取。
+
+| growth 字段 | 默认值 | 约束 |
+|---|---|---|
+| minLevel、maxLevel | 1、minLevel | 1 至 1000 的整数，最大等级不得低于最小等级。等概率抽取，包含两端 |
+| healthPerLevel、damagePerLevel | 0 | 每升一级增加的生命、近战伤害，范围 0 至 100 |
+| eliteChance | 0 | 精英概率，范围 0 至 1 |
+| eliteHealth、eliteDamage | 1 | 精英生命与近战伤害倍率，范围 1 至 10 |
+
+最终数值按 `(基础值 + (等级 - 1) × 每级增量) × 倍率` 计算。普通个体倍率为 1。生命上限为 1024，近战伤害上限为 2048。技能等级仍由阶段的技能配置决定。
 
 ## 战斗移动
 
@@ -88,6 +126,42 @@ mobs:
         threshold: 0.4
         weights: {melee: 2}
 ```
+
+## 反应式行为树
+
+在模板内添加 `behavior` 可以优先处理特定情况。每次可决策且能看见当前目标时，从根重新判断。树没有选中合法动作时，使用原来的评分结果。树不会越过归位、视线、技能冷却等限制。
+
+下例在受伤且生命降至 40% 或更低时，优先尝试后撤。目标不在后撤距离内时，继续检查下一个分支。第二个分支要求距离不超过 2 格且近战可用。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    keepDistance: 3
+    behavior:
+      selector:
+        - sequence:
+            - event: damaged
+            - condition: {field: health, op: le, value: 0.4}
+            - action: retreat
+        - sequence:
+            - condition: {field: distance, op: le, value: 2}
+            - action: melee
+```
+
+每个节点只能有一个键。根深度为 1，最多 8 层、总计 64 个节点。根节点可用 `selector`、`sequence` 或 `action`。
+
+| 节点 | 规则 |
+|---|---|
+| selector | 非空列表。按顺序尝试各分支，选中第一个可执行的动作。每个分支遵循根节点语法 |
+| sequence | 非空列表。最后一项遵循根节点语法，前面只能是 condition 或 event，全部通过才尝试最后一项 |
+| condition | 必须填写 field、op 和有限数值 value |
+| event | 可选 engage（开战）、damaged（受伤）、phaseChange（转阶段）、targetChange（获得或切换目标）、released（技能确认释放） |
+| action | 可选 melee、cast、approach、retreat、wait。前四项要求对应候选分数大于 0。显式 wait 会停下，不触发侧移 |
+
+`field` 支持 `health`（自身生命比例）、`distance`（目标距离，单位格）、`combatTicks`（本轮交战经过的 tick 数）以及 `mob.变量名`、`combat.变量名`、`phase.变量名`。变量名须以小写英文字母开头，后续可用小写英文字母、数字、下划线、点或连字符，最长 48 个字符。未写入的变量按 0 读取。`op` 支持 lt、le、eq、ne、ge、gt，依次表示小于、小于等于、等于、不等于、大于等于和大于。
+
+每轮决策间的同名事件合并为一次。跳过行为树时也会清空本轮事件。通过 `/tmobs trace <uuid>` 查看本次动作来源 `source`、匹配次数 `treeMatches` 和最近匹配 `lastTree`。
 
 ## 阶段与技能依赖
 

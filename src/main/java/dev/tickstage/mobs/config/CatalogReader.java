@@ -41,7 +41,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             if (templates.values.isEmpty()) throw root.bad("mobs", "expected at least one template");
             for (Object key : templates.values.keySet()) {
                 String id = key.toString();
-                mobs.put(templates.id(id, id), templates.child(id).mob(id));
+                mobs.put(templates.id(id, id), templates.resolve(id).mob(id));
             }
             var spawns = new LinkedHashMap<String, SpawnPoint>();
             if (root.values.containsKey("spawns")) {
@@ -79,10 +79,30 @@ record CatalogReader(String path, Map<?, ?> values) {
         }
     }
 
+    // Merge authored fields before applying defaults. Each nested value is inherited as a unit.
+    private CatalogReader resolve(String id) {
+        var row = child(id);
+        if (!row.values.containsKey("extends")) return row;
+        var merged = new LinkedHashMap<Object, Object>();
+        var seen = new HashSet<String>();
+        seen.add(id);
+        while (true) {
+            row.values.forEach(merged::putIfAbsent);
+            if (!row.values.containsKey("extends")) break;
+            String parent = row.id("extends", row.text("extends", null));
+            if (!values.containsKey(parent)) throw row.bad("extends", "unknown template " + parent);
+            if (!seen.add(parent)) throw row.bad("extends", "inheritance cycle through " + parent);
+            if (seen.size() > 16) throw row.bad("extends", "maximum inheritance depth is 16 for " + id);
+            row = child(parent);
+        }
+        merged.remove("extends");
+        return new CatalogReader(path + "." + id, merged);
+    }
+
     private MobTemplate mob(String id) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -120,7 +140,18 @@ record CatalogReader(String path, Map<?, ?> values) {
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance),
-                values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null);
+                values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null, growth());
+    }
+
+    private Growth growth() {
+        if (!values.containsKey("growth")) return Growth.DEFAULT;
+        var row = child("growth");
+        row.keys("minLevel", "maxLevel", "healthPerLevel", "damagePerLevel", "eliteChance", "eliteHealth", "eliteDamage");
+        int min = row.integer("minLevel", 1, 1, 1000);
+        return new Growth(min, row.integer("maxLevel", min, min, 1000),
+                row.number("healthPerLevel", 0, 0, 100), row.number("damagePerLevel", 0, 0, 100),
+                row.number("eliteChance", 0, 0, 1), row.number("eliteHealth", 1, 1, 10),
+                row.number("eliteDamage", 1, 1, 10));
     }
 
     private static final class TreeReader {

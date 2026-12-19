@@ -22,7 +22,7 @@ final class Commands implements TabExecutor {
             switch (op) {
                 case "list" -> {
                     sender.sendMessage("templates=" + plugin.templates() + " " + plugin.performance());
-                    plugin.live().forEach(actor -> sender.sendMessage(actor.snapshot().toString()));
+                    plugin.live().forEach(actor -> sender.sendMessage(actor.describe()));
                 }
                 case "validate", "reload" -> sender.sendMessage(op + " OK " + plugin.load(op.equals("reload")));
                 case "performance" -> sender.sendMessage(plugin.performance());
@@ -50,7 +50,7 @@ final class Commands implements TabExecutor {
                         case "remove" -> "removed=" + plugin.remove(id);
                         case "reset" -> "reset=" + plugin.reset(id);
                         case "trace" -> actor.trace();
-                        default -> actor.snapshot().toString();
+                        default -> actor.describe();
                     });
                 }
                 default -> sender.sendMessage("/tmobs " + READ + " " + WRITE);

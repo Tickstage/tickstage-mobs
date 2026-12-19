@@ -19,7 +19,9 @@ final class Actor {
     final Location home;
     private final SkillBridge skills;
     private Brain.Decision last;
-    private long nextAttack, nextCast, nextPath, returnSince, encounter;
+    private long nextAttack, nextCast, returnSince, encounter, engagedAt;
+    private final GroundNavigation navigation;
+    private Location lastSeen;
     private final PhaseMachine phases;
     private final BossBar bar;
     private final SkillPlanner planner = new SkillPlanner();
@@ -29,7 +31,7 @@ final class Actor {
     private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
     long nextStep;
-    long paths, attacks, casts;
+    long attacks, casts;
 
     Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills) {
         this.mob = mob;
@@ -37,6 +39,7 @@ final class Actor {
         this.spawner = spawner;
         this.skills = skills;
         home = mob.getLocation();
+        navigation = new GroundNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(spec.name(), BarColor.RED, BarStyle.SOLID) : null;
         brain = new Brain(spec.threatDecay());
@@ -50,7 +53,7 @@ final class Actor {
 
     String trace() {
         return snapshot() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
-                + " paths=" + paths + " attacks=" + attacks + " casts=" + casts
+                + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
                 + " pool=" + planner.trace();
     }
@@ -73,7 +76,8 @@ final class Actor {
         phases.reset();
         hide();
         resetPlan();
-        nextAttack = nextCast = nextPath = 0;
+        nextAttack = nextCast = 0;
+        lastSeen = null;
         mob.setHealth(spec.health());
     }
 
@@ -81,15 +85,8 @@ final class Actor {
         if (bar != null) bar.removeAll();
     }
 
-    void stop() {
-        mob.getPathfinder().stopPathfinding();
-    }
-
-    private void navigate(Location to, double speed, long tick) {
-        if (tick < nextPath) return;
-        nextPath = tick + 10;
-        paths++;
-        if (!mob.getPathfinder().moveTo(to, speed)) nextPath = tick + 20;
+    private void stop() {
+        navigation.stop();
     }
 
     private void resetPlan() {
@@ -131,7 +128,7 @@ final class Actor {
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
             memory.nextPhase();
-            if (ticket != null) skills.cancel(id());
+            skills.cancel(id());
             resetPlan();
         }
         pollCast(tick);
@@ -150,6 +147,7 @@ final class Actor {
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
                 spec.keepDistance(), range, ticket == null && tick >= nextAttack, false, spec.threatDecay(), spec.switchRatio());
+        UUID previousTarget = brain.target();
         last = brain.step(tick, at.distance(home), observed, policy, current.weights(), seen -> {
             if (ticket != null || tick < nextCast || current.skills().isEmpty() || current.weights().cast() == 0)
                 return false;
@@ -159,7 +157,8 @@ final class Actor {
         });
         var state = brain.state();
         if (before != state) {
-            nextPath = 0;
+            stop();
+            engagedAt = tick;
             if (state == Brain.State.COMBAT) encounter++;
             if (before == Brain.State.COMBAT) {
                 memory.endCombat();
@@ -173,7 +172,7 @@ final class Actor {
         double speed = spec.speed() * current.speedMultiplier();
         if (state == Brain.State.RETURNING) {
             if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
-            navigate(home, spec.speed(), tick);
+            navigation.toward("HOME", home, spec.speed(), tick);
             return true;
         }
         if (bar != null && state == Brain.State.COMBAT) {
@@ -183,6 +182,17 @@ final class Actor {
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
         }
+        Player target = last.target() == null ? null : Bukkit.getPlayer(last.target());
+        if (!Objects.equals(previousTarget, last.target())) {
+            stop();
+            lastSeen = null;
+        }
+        if (!eligible(target) || target.getWorld() != mob.getWorld()) {
+            stop();
+            return true;
+        }
+        boolean visible = mob.hasLineOfSight(target);
+        if (visible) lastSeen = target.getLocation();
         if (!current.skills().isEmpty() && !skills.available()) {
             stop();
             castResult = "UNAVAILABLE";
@@ -192,28 +202,30 @@ final class Actor {
             stop();
             return true;
         }
-        Player target = last.target() == null ? null : Bukkit.getPlayer(last.target());
-        if (last.action() == Brain.Action.WAIT || !eligible(target) || target.getWorld() != mob.getWorld()
-                || !mob.hasLineOfSight(target)) {
-            stop();
-            return true;
-        }
-        mob.lookAt(target, 90, 60);
-        if (last.action() == Brain.Action.APPROACH) {
-            navigate(target.getLocation(), speed, tick);
-            return true;
-        }
-        if (last.action() == Brain.Action.RETREAT) {
-            var delta = at.toVector().subtract(target.getLocation().toVector()).setY(0);
-            if (delta.lengthSquared() > 0.001) {
-                Location away = at.clone().add(delta.normalize().multiply(3));
-                if (away.isChunkLoaded() && away.distance(home) <= spec.leash()) navigate(away, speed, tick);
-                else stop();
+        if (!visible) {
+            // The current location of an occluded target must never become a waypoint.
+            if (spec.movement().investigate() && lastSeen != null && lastSeen.isChunkLoaded()
+                    && lastSeen.distance(home) <= spec.leash() && at.distanceSquared(lastSeen) > 2.25) {
+                navigation.toward("INVESTIGATE", lastSeen, speed, tick);
             } else stop();
             return true;
         }
+        mob.lookAt(target, 90, 60);
+        double distance = at.distance(lastSeen);
+        double radius = spec.movement().strafeRadius();
+        boolean orbit = radius > 0 && range > 0 && current.weights().cast() > 0
+                && distance <= Math.min(range, radius + 3) && distance >= spec.keepDistance();
+        if (last.action() == Brain.Action.RETREAT || (orbit && (last.action() == Brain.Action.WAIT
+                || last.action() == Brain.Action.APPROACH))) {
+            boolean clockwise = ((tick - engagedAt) / spec.movement().switchTicks()) % 2 == 0;
+            navigation.maneuver(at, lastSeen, last.action() == Brain.Action.RETREAT, clockwise, speed, tick);
+            return true;
+        }
+        if (last.action() == Brain.Action.APPROACH) {
+            navigation.toward("APPROACH", lastSeen, speed, tick);
+            return true;
+        }
         stop();
-        double distance = mob.getLocation().distance(target.getLocation());
         if (last.action() == Brain.Action.MELEE && distance <= spec.reach() && tick >= nextAttack) {
             nextAttack = tick + spec.attackTicks();
             attacks++;

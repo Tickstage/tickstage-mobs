@@ -35,10 +35,40 @@ mobs:
 | faction | neutral | 阵营 ID，neutral 不主动分享仇恨 |
 | assistRadius | 0 | 同阵营协助半径，整数 0–128。0 关闭主动分享，非零时向附近同阵营友军分享一半新增仇恨 |
 | keepDistance | 0 | 主动后撤的距离阈值，0 至 sight，0 关闭后撤 |
+| movement | 见下表 | 战斗侧移、丢失视线后的搜索与寻路间隔 |
 | bossBar | false | 是否显示首领血条，布尔值 |
 | weights | 各项 1 | 动作评分倍率，阶段可以逐项覆盖 |
 | phases | 单个 default 阶段 | 非空列表，按生命阈值降序 |
 | drops | 空列表 | 独立概率掉落，替换原版掉落并清零经验 |
+
+## 战斗移动
+
+将 `movement` 放在模板内，与 `entity` 同级。保留默认值时关闭侧移和搜索。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    sight: 18
+    keepDistance: 4
+    loseSightTicks: 60
+    movement:
+      strafeRadius: 6
+      switchTicks: 60
+      investigate: true
+      repathTicks: 10
+```
+
+| 字段 | 默认值 | 约束与用途 |
+|---|---|---|
+| strafeRadius | 0 | 侧移半径，0 关闭。启用时至少 2 格，不小于 keepDistance 且不大于 sight |
+| switchTicks | 60 | 侧移换向间隔，整数 10–1200 tick |
+| investigate | false | 布尔值。开启后在 loseSightTicks 宽限期内向目标最后可见的位置搜索 |
+| repathTicks | 10 | 重新寻路间隔，整数 5–100 tick |
+
+侧移需在阶段内配置可用射程及非零施法倍率。进入射程且不远于侧移半径加 3 格，处于等待或接近动作时可绕行。真正施法和近战时暂停绕行。纯近战阶段继续接近目标。侧移和后撤每次最多尝试三条路径，检查落脚点、活动范围与常见危险方块。遇到阻挡会尝试备选路线，找不到路径则停下并延迟重试。
+
+在 `/tmobs trace` 中，action 为战斗决策，motion 为导航请求。WAIT 期间仍可能侧移或搜索。destination 是最近提交的目的地，不能据此断定已到达。blocked 统计整轮没有成功提交路径的次数。
 
 ## 动作评分倍率
 

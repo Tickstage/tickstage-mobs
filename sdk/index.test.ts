@@ -188,3 +188,56 @@ test("after cannot reference another phase or form a cycle", () => {
   rejectMob({ phases: [{ id: "x", skills: [follow("c", "a"), follow("a", "b"), follow("b", "a")] }] },
     "phases[0].skills[1].after");
 });
+
+test("movement honors sight, keepDistance, explicit zero, and timing limits", () => {
+  const yaml = mobsYaml({ mobs: {
+    passive: { entity: "HUSK", keepDistance: 6, movement: { strafeRadius: 0, investigate: false } },
+    close: { entity: "HUSK", movement: { strafeRadius: 2, switchTicks: 10, repathTicks: 5 } },
+    far: { entity: "HUSK", sight: 20, keepDistance: 20,
+      movement: { strafeRadius: 20, investigate: true, switchTicks: 1200, repathTicks: 100 } },
+  } });
+  assert.match(yaml, /"strafeRadius": 0/);
+  assert.match(yaml, /"investigate": false/);
+  assert.equal(yaml.match(/"switchTicks":/g)?.length, 2);
+});
+
+test("movement rejects non-mappings, unknown settings, and unsafe ranges", () => {
+  for (const movement of [null, false, [], 1]) rejectMob({ movement }, "movement");
+  for (const [field, invalid] of Object.entries({
+    strafeRadius: [-1, 1.99, 18.1, "0", NaN],
+    switchTicks: [9, 10.5, 1201],
+    investigate: [1, "true", null],
+    repathTicks: [4, 5.5, 101],
+    unknown: [0],
+  })) {
+    for (const value of invalid) rejectMob({ movement: { [field]: value } }, "movement." + field);
+  }
+  rejectMob({ keepDistance: 8, movement: { strafeRadius: 7 } }, "movement.strafeRadius");
+  rejectMob({ sight: 5, movement: { strafeRadius: 6 } }, "movement.strafeRadius");
+  rejectMob({ phases: [{ id: "x", movement: {} }] }, "phases[0].movement");
+});
+
+test("tactics exports an opening chain and a melee phase without overwriting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-tactics-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("tactics.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"demo:tactics"/);
+    assert.match(yaml, /"strafeRadius": 8/);
+    assert.match(yaml, /"investigate": true/);
+    const [opening, pressure] = yaml.split('"id": "pressure"');
+    assert.match(opening, /"id": "ember_bolt".*"id": "frost_circle".*"after": "ember_bolt"/s);
+    assert.match(opening, /"intervalTicks": 180/);
+    assert.match(opening, /"windowTicks": 60/);
+    assert.match(pressure, /"melee": 2/);
+    assert.match(pressure, /"cast": 0/);
+    assert.doesNotMatch(pressure, /"skills?":/);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

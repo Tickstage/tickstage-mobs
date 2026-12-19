@@ -36,7 +36,15 @@ export interface Drop {
   chance?: number;
 }
 
+export interface Movement {
+  strafeRadius?: number;
+  switchTicks?: number;
+  investigate?: boolean;
+  repathTicks?: number;
+}
+
 export interface Mob {
+  movement?: Movement;
   entity: typeof entities[number];
   name?: string;
   health?: number;
@@ -156,10 +164,21 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
   }
 }
 
+function validateMovement(movement: Movement | undefined, path: string, sight: number, keepDistance: number) {
+  if (movement === undefined) return;
+  mapping(movement, path, ["strafeRadius", "switchTicks", "investigate", "repathTicks"]);
+  if (movement.strafeRadius !== 0)
+    range(movement.strafeRadius, path + ".strafeRadius", Math.max(2, keepDistance), sight);
+  range(movement.switchTicks, path + ".switchTicks", 10, 1200, true);
+  range(movement.repathTicks, path + ".repathTicks", 5, 100, true);
+  if (movement.investigate !== undefined)
+    check(typeof movement.investigate === "boolean", path + ".investigate", "expected boolean");
+}
+
 function validateMob(mob: Mob, path: string) {
   mapping(mob, path, ["name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement"]);
   validateWeights(mob.weights, path + ".weights");
   check(entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");
@@ -177,6 +196,7 @@ function validateMob(mob: Mob, path: string) {
   if (mob.faction !== undefined) id(mob.faction, path + ".faction");
   range(mob.assistRadius, path + ".assistRadius", 0, 128, true);
   range(mob.keepDistance, path + ".keepDistance", 0, sight);
+  validateMovement(mob.movement, path + ".movement", sight, mob.keepDistance ?? 0);
   if (mob.bossBar !== undefined) check(typeof mob.bossBar === "boolean", path + ".bossBar", "expected boolean");
 
   const phases = list(mob.phases, path + ".phases");

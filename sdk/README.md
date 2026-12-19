@@ -95,3 +95,20 @@ const phase: Phase = {
 | priority、intervalTicks | 优先级为 0 到 100 的整数，最小施放间隔为 0 到 72000 的整数，单位 tick。两者默认 0 |
 | minHealth、maxHealth | 生命比例区间，默认 0 到 1，包含两端，允许相等 |
 | after、windowTicks | 指定同阶段前置技能时必须填写 1 到 72000 的整数窗口，单位 tick。前置技能可以靠后声明，禁止循环或跨阶段引用。没有 after 时省略窗口 |
+
+## 战术移动
+
+在怪物模板中填写可选的 `movement` 映射，所有字段均可省略。移动参数由模板提供，阶段仍可使用 `weights` 调整动作优先级。
+
+| 字段 | 默认值 | 取值 |
+|---|---|---|
+| strafeRadius | 0 | 绕行半径，0 关闭。启用时至少 2 格，不小于 keepDistance，且不超过 sight |
+| switchTicks | 60 | 绕行换向周期，10 到 1200 的整数 |
+| investigate | false | 失去视线后，在 loseSightTicks 宽限期内向最后可见位置搜索，布尔值 |
+| repathTicks | 10 | 重新规划路径的间隔，5 到 100 的整数 |
+
+### 联调示例
+
+在仓库根目录执行 `node sdk/tactics.ts ./tactics-output`。该命令生成 `tactics-output/mobs.yml`，拒绝覆盖已有文件。模板 `demo:tactics` 需要服务器已加载 Tickstage Skill 及 `ember_bolt`、`frost_circle`。请先查看 [Skill 接入条件](../docs/skill.md)，在测试服合并模板并运行 `/tmobs validate` 和 `/tmobs reload`。
+
+将怪物生成在距离可攻击玩家约 8 到 10 格的位置，用 `/tmobs trace <uuid>` 观察动作与施法结果。首阶段使用火矢，最小间隔 180 tick。霜冻法阵在火矢后的 60 tick 窗口内可选，目标是地面。两次起手之间可观察绕行，遮挡视线后可以检查最后可见位置的搜索行为。生命从 60 降至 24 或更低且仍存活时，进入仅近战的 pressure 阶段。

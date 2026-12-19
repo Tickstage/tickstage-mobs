@@ -81,7 +81,7 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -111,13 +111,25 @@ record CatalogReader(String path, Map<?, ?> values) {
                 throw row.bad("material", "expected an item");
             drops.add(new Drop(item, row.integer("amount", 1, 1, 64), row.number("chance", 1, 0, 1)));
         }
+        double keepDistance = number("keepDistance", 0, 0, sight);
         return new MobTemplate(id, text("name", id), type, number("health", 20, 0.1, 1024),
                 number("speed", 1, 0.05, 5), number("damage", 4, 0, 2048), reach,
                 integer("attackTicks", 20, 1, 72000), sight, number("leash", Math.max(32, sight), sight, 256),
                 integer("loseSightTicks", 60, 0, 72000), number("threatDecay", 0.05, 0, 1),
                 number("switchRatio", 1.25, 1, 100), phases, drops,
-                id("faction", text("faction", "neutral")), number("keepDistance", 0, 0, sight),
-                flag("bossBar"), integer("assistRadius", 0, 0, 128));
+                id("faction", text("faction", "neutral")), keepDistance,
+                flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance));
+    }
+
+    private Movement movement(double sight, double keepDistance) {
+        if (!values.containsKey("movement")) return Movement.DEFAULT;
+        var row = child("movement");
+        row.keys("strafeRadius", "switchTicks", "investigate", "repathTicks");
+        double radius = row.number("strafeRadius", 0, 0, sight);
+        if (radius > 0 && radius < Math.max(2, keepDistance))
+            throw row.bad("strafeRadius", "must be 0 or at least max(2, keepDistance)");
+        return new Movement(radius, row.integer("switchTicks", Movement.DEFAULT.switchTicks(), 10, 1200),
+                row.flag("investigate"), row.integer("repathTicks", Movement.DEFAULT.repathTicks(), 5, 100));
     }
 
     private Phase phase(String name, double threshold, double sight, Weights baseWeights) {

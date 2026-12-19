@@ -2,6 +2,7 @@ package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.ai.Brain;
 import dev.tickstage.mobs.ai.Patrol;
+import dev.tickstage.mobs.ai.CombatControl;
 import dev.tickstage.mobs.ai.LiveTuning;
 import dev.tickstage.mobs.ai.PhaseMachine;
 import dev.tickstage.mobs.ai.SkillPlanner;
@@ -15,6 +16,7 @@ import java.util.*;
 
 final class Actor {
     final Mob mob;
+    final CombatControl control = new CombatControl();
     private final Patrol patrol = new Patrol();
     final Appearance appearance;
     final Memory memory = new Memory();
@@ -70,6 +72,33 @@ final class Actor {
         reaction = new Reaction(spec.behavior(), spec.rules().isEmpty() ? null : new EventRules(spec.rules()));
         appearance = new Appearance(spec.model(), mob, models);
         brain = new Brain(spec.threatDecay());
+        applyScale();
+    }
+
+    private void applyScale() {
+        var scale = mob.getAttribute(org.bukkit.attribute.Attribute.SCALE);
+        if (scale != null && spec.phases().stream().anyMatch(p -> p.scale() != 1))
+            scale.setBaseValue(phases.current().scale());
+    }
+
+    boolean control(String kind, int ticks, long now) {
+        if ("clear".equals(kind)) control.clear();
+        else if (!control.apply(kind, ticks, now)) return false;
+        if (control.active("stun", now) || control.active("root", now)) stop();
+        if (control.active("stun", now) || control.active("silence", now)) {
+            if (ticket != null && pending != null) skills.cancel(id());
+        }
+        cadence.wake(now);
+        return true;
+    }
+
+    private void strike(LivingEntity target, long tick) {
+        nextAttack = tick + spec.attackTicks();
+        control.recover(tick, spec.combat().recoveryTicks());
+        attacks++;
+        appearance.cue("melee");
+        mob.swingMainHand();
+        target.damage(traits.meleeDamage() * (enraged ? spec.boss().enrageDamage() : 1), mob);
     }
 
     static String display(String pattern, MobsApi.Traits traits) {
@@ -130,7 +159,8 @@ final class Actor {
     String routine() { return reaction.routine(); }
 
     String trace(long tick) {
-        return describe() + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
+        return describe() + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
+                + " recovery=" + control.recovering(tick) + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
@@ -145,6 +175,7 @@ final class Actor {
     void reset() {
         contribution.clear();
         enraged = false;
+        control.clear();
         patrol.reset();
         brain.reset();
         last = null;
@@ -160,6 +191,7 @@ final class Actor {
         memory.endCombat();
         reaction.reset();
         phases.reset();
+        applyScale();
         hide();
         resetPlan();
         nextAttack = nextCast = 0;
@@ -177,6 +209,7 @@ final class Actor {
     }
 
     private void resetPlan() {
+        control.interrupt();
         planner.reset();
         ticket = null;
         selected = pending = null;
@@ -250,6 +283,7 @@ final class Actor {
         Location at = mob.getLocation();
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), traits.maxHealth())) {
+            applyScale();
             memory.nextPhase();
             appearance.cue("phaseChange");
             reaction.signal("phaseChange");
@@ -257,6 +291,9 @@ final class Actor {
             resetPlan();
         }
         pollCast(tick);
+        boolean stunned = control.active("stun", tick);
+        boolean rooted = control.active("root", tick);
+        boolean busy = stunned || control.pending() != null || control.recovering(tick);
         var current = phases.current();
         double range = 0;
         for (var rule : current.skills()) range = Math.max(range, rule.range());
@@ -275,7 +312,7 @@ final class Actor {
             }
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
-                spec.keepDistance(), range, ticket == null && tick >= nextAttack, false, spec.threatDecay(), spec.switchRatio());
+                spec.keepDistance(), range, !busy && ticket == null && tick >= nextAttack, false, spec.threatDecay(), spec.switchRatio());
         Squad squad = spec.squad();
         boolean leader = squad != null && squad.role().equals("leader");
         UUID previousFocus = focus;
@@ -290,7 +327,7 @@ final class Actor {
         UUID previousTarget = brain.target();
         var weights = tuning.apply(current.weights(), tick);
         last = brain.step(tick, at.distance(home), observed, policy, weights, seen -> {
-            if (ticket != null || tick < nextCast || current.skills().isEmpty() || weights.cast() == 0)
+            if (busy || control.active("silence", tick) || ticket != null || tick < nextCast || current.skills().isEmpty() || weights.cast() == 0)
                 return false;
             selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / traits.maxHealth()),
                     current.skills(), skill -> skills.cooldownRemaining(id(), skill));
@@ -336,7 +373,7 @@ final class Actor {
                 if (seen.visible() && seen.id().equals(original.target())) {
                     evaluated = true;
                     last = reaction.apply(original, Math.min(1, mob.getHealth() / traits.maxHealth()),
-                            seen.distance(), tick - engagedAt, memory, tick, ticket == null);
+                            seen.distance(), tick - engagedAt, memory, tick, !busy && ticket == null);
                     explicitWait = last != original && last.action() == Brain.Action.WAIT;
                     break;
                 }
@@ -357,6 +394,10 @@ final class Actor {
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
         }
+        if (stunned || control.recovering(tick) || (rooted && state == Brain.State.IDLE)) {
+            stop();
+            return true;
+        }
         if (state == Brain.State.IDLE && !spec.awareness().patrol().isEmpty()) {
             patrol(at, tick, speed);
             return true;
@@ -368,9 +409,11 @@ final class Actor {
         if (!Objects.equals(previousTarget, last.target())) {
             stop();
             lastSeen = null;
+            control.interrupt();
         }
         if (target == null || target.getWorld() != mob.getWorld() ||
                 (target instanceof Player player ? !eligible(player) || !hooks.combatAllowed(spec, player) : !hostile(rival))) {
+            control.interrupt();
             stop();
             return true;
         }
@@ -382,9 +425,22 @@ final class Actor {
             }
         }
         // Revalidate before a world-changing attack or cast, including after plugin callbacks.
-        if (visible && (last.action() == Brain.Action.MELEE || last.action() == Brain.Action.CAST))
+        if (visible && (control.pending() != null || last.action() == Brain.Action.MELEE || last.action() == Brain.Action.CAST))
             visible = mob.hasLineOfSight(target);
         if (visible) lastSeen = target.getLocation();
+        if (control.pending() != null) {
+            stop();
+            if (!visible || !control.pending().equals(target.getUniqueId())) control.interrupt();
+            else if (control.due(tick)) {
+                control.interrupt();
+                if (at.distance(lastSeen) <= spec.reach()) strike(target, tick);
+            }
+            return true;
+        }
+        if (rooted && (!visible || (last.action() != Brain.Action.MELEE && last.action() != Brain.Action.CAST))) {
+            stop();
+            return true;
+        }
         if (!current.skills().isEmpty() && !skills.available()) {
             stop();
             castResult = "UNAVAILABLE";
@@ -405,7 +461,7 @@ final class Actor {
         mob.lookAt(target, 90, 60);
         double distance = at.distance(lastSeen);
         double radius = spec.movement().strafeRadius();
-        boolean orbit = radius > 0 && range > 0 && weights.cast() > 0
+        boolean orbit = !rooted && radius > 0 && range > 0 && weights.cast() > 0
                 && distance <= Math.min(range, radius + 3) && distance >= spec.keepDistance();
         if (last.action() == Brain.Action.RETREAT || (orbit && (last.action() == Brain.Action.WAIT
                 || last.action() == Brain.Action.APPROACH))) {
@@ -424,11 +480,12 @@ final class Actor {
         }
         stop();
         if (last.action() == Brain.Action.MELEE && distance <= spec.reach() && tick >= nextAttack) {
-            nextAttack = tick + spec.attackTicks();
-            attacks++;
-            appearance.cue("melee");
-            mob.swingMainHand();
-            target.damage(traits.meleeDamage() * (enraged ? spec.boss().enrageDamage() : 1), mob);
+            if (spec.combat().windupTicks() == 0) strike(target, tick);
+            else {
+                control.begin(target.getUniqueId(), tick, spec.combat().windupTicks());
+                appearance.cue("windup");
+                mob.getWorld().spawnParticle(Particle.CRIT, mob.getEyeLocation(), 6, .25, .1, .25, .02);
+            }
         } else if (last.action() == Brain.Action.CAST && selected != null
                 && distance >= selected.minRange() && distance <= selected.range()) {
             submitted = tick;

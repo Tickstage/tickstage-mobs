@@ -12,7 +12,21 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
                           double keepDistance, boolean bossBar, int assistRadius, Movement movement,
                           BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
                           ModelSpec model, List<EventRule> rules, BossSpec boss, CadenceSpec cadence,
-                          Integrations integrations, Awareness awareness) {
+                          Integrations integrations, Awareness awareness, CombatSpec combat) {
+    public MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                       double damage, double reach, int attackTicks, double sight, double leash,
+                       int loseSightTicks, double threatDecay, double switchRatio,
+                       List<Phase> phases, List<Drop> drops, String faction,
+                       double keepDistance, boolean bossBar, int assistRadius, Movement movement,
+                       BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
+                       ModelSpec model, List<EventRule> rules, BossSpec boss, CadenceSpec cadence,
+                       Integrations integrations, Awareness awareness) {
+        this(id, name, entity, health, speed, damage, reach, attackTicks, sight, leash, loseSightTicks,
+                threatDecay, switchRatio, phases, drops, faction, keepDistance, bossBar, assistRadius,
+                movement, behavior, growth, squad, rewards, model, rules, boss, cadence, integrations,
+                awareness, CombatSpec.DEFAULT);
+    }
+
     public MobTemplate(String id, String name, EntityType entity, double health, double speed,
                        double damage, double reach, int attackTicks, double sight, double leash,
                        int loseSightTicks, double threatDecay, double switchRatio,
@@ -151,5 +165,6 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
         if (cadence == null) cadence = CadenceSpec.defaults(leash);
         if (integrations == null) integrations = Integrations.DEFAULT;
         if (awareness == null) awareness = Awareness.DEFAULT;
+        if (combat == null) combat = CombatSpec.DEFAULT;
     }
 }

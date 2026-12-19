@@ -76,6 +76,7 @@ export interface Phase {
   id: string;
   threshold?: number;
   speedMultiplier?: number;
+  scale?: number;
   skill?: string;
   target?: typeof targets[number];
   skillLevel?: number;
@@ -107,6 +108,13 @@ export interface Integrations {
   attributes?: string;
 }
 
+export interface Combat {
+  windupTicks?: number;
+  recoveryTicks?: number;
+  spawnEffect?: boolean;
+  deathEffect?: boolean;
+}
+
 export interface Movement {
   mode?: typeof movementModes[number];
   hoverHeight?: number;
@@ -116,7 +124,7 @@ export interface Movement {
   repathTicks?: number;
 }
 
-const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange"] as const;
+const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup"] as const;
 
 export interface Model {
   id: string;
@@ -178,6 +186,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  combat?: Combat;
   awareness?: Awareness;
   ai?: AiPreset;
   integrations?: Integrations;
@@ -323,6 +332,16 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
       check(next !== option.id, field, "cyclic skill chain");
       next = byId.get(next)?.after;
     }
+  }
+}
+
+function validateCombat(combat: Combat | undefined, path: string) {
+  if (combat === undefined) return;
+  mapping(combat, path, ["windupTicks", "recoveryTicks", "spawnEffect", "deathEffect"]);
+  range(combat.windupTicks, path + ".windupTicks", 0, 200, true);
+  range(combat.recoveryTicks, path + ".recoveryTicks", 0, 200, true);
+  for (const key of ["spawnEffect", "deathEffect"] as const) {
+    if (combat[key] !== undefined) check(typeof combat[key] === "boolean", path + "." + key, "expected boolean");
   }
 }
 
@@ -561,7 +580,8 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
     "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence",
-    "integrations", "ai", "awareness"]);
+    "integrations", "ai", "awareness", "combat"]);
+  validateCombat(mob.combat, path + ".combat");
   if (mob.ai !== undefined) check(aiPresets.includes(mob.ai), path + ".ai", "unknown AI preset");
   if (mob.integrations !== undefined) {
     const p = path + ".integrations";
@@ -605,7 +625,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
     validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
@@ -616,6 +636,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
       p + ".threshold", "start at 1 and strictly decrease above 0");
     previous = threshold;
     range(phase.speedMultiplier, p + ".speedMultiplier", 0.05, 5);
+    range(phase.scale, p + ".scale", 0.25, 4);
     if (phase.skills !== undefined) {
       check(phase.skill === undefined && phase.skillLevel === undefined && phase.skillRange === undefined
         && phase.target === undefined, p + ".skills", "cannot combine skills with single-skill fields");

@@ -1062,3 +1062,36 @@ test("patrol checks both offsets and radial leash, including the implicit leash"
     child: { extends: "base", leash: 24 },
   } }), /mobs.child.awareness.patrol\[0\]:/);
 });
+
+test("combat timing, phase scale and optional animation hooks preserve explicit values", () => {
+  const yaml = mobsYaml({ mobs: {
+    base: {
+      entity: "HUSK",
+      combat: { windupTicks: 0, recoveryTicks: 200, spawnEffect: true, deathEffect: false },
+      model: { id: "guardian", animations: { spawn: "Wake.Up", windup: "Aim-1" } },
+      phases: [{ id: "small", scale: 0.25 }, { id: "big", threshold: 0.5, scale: 4 }],
+    },
+    heavy: { extends: "base", combat: { windupTicks: 200, recoveryTicks: 0, deathEffect: true } },
+    original: { entity: "ZOMBIE", phases: [{ id: "base" }] },
+  } });
+  assert.equal(yaml.match(/"combat":/g)?.length, 2);
+  assert.equal(yaml.match(/"spawnEffect":/g)?.length, 1);
+  assert.match(yaml, /"windupTicks": 0/);
+  assert.match(yaml, /"deathEffect": false/);
+  assert.match(yaml, /"spawn": "Wake.Up"\s+"windup": "Aim-1"/);
+  assert.deepEqual([...yaml.matchAll(/"scale": (\S+)/g)].map(m => m[1]), ["0.25", "4"]);
+});
+
+test("combat fields, scale and animation hooks reject wrong types and out-of-range values", () => {
+  for (const combat of [false, [], null]) rejectMob({ combat }, "combat");
+  for (const [field, invalid] of Object.entries({
+    windupTicks: [-1, 201, 1.5, Infinity], recoveryTicks: [-1, 201, NaN, "5"],
+    spawnEffect: [1, "true"], deathEffect: [0, "false", null], extra: [1],
+  })) for (const value of invalid) rejectMob({ combat: { [field]: value } }, "combat." + field);
+  for (const scale of [0.249, 4.01, Infinity, false, "1"])
+    rejectMob({ phases: [{ id: "x", scale }] }, "phases[0].scale");
+  rejectMob({ scale: 2 }, "scale");
+  rejectMob({ phases: [{ id: "x", combat: {} }] }, "phases[0].combat");
+  for (const key of ["spawn", "windup"])
+    rejectMob({ model: { id: "guard", animations: { [key]: "bad name" } } }, "model.animations." + key);
+});

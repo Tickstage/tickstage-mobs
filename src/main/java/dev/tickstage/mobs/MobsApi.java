@@ -20,5 +20,7 @@ public interface MobsApi {
     Optional<Snapshot> inspect(UUID id);
     boolean remove(UUID id);
     boolean reset(UUID id);
+    /** stun, root, silence, unstoppable (1..1200 ticks) or clear. */
+    default boolean control(UUID id, String kind, int ticks) { return false; }
     boolean addThreat(UUID id, UUID player, double value);
 }

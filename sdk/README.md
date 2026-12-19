@@ -61,7 +61,8 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | keepDistance、bossBar | 期望距离不超过视野，首领血条开关使用布尔值 |
 | ai | 可选 melee、ranged、caster 或 guard。省略时沿用父模板，根模板省略时使用基础行为 |
 | weights | 模板及阶段可配置 melee、cast、approach、retreat、wait，分别对应近战、施法、接近、后撤、等待。倍率为 0 到 10 的有限数，未使用预设时默认 1，0 禁用该候选。所有动作都不可用时仍会等待 |
-| phases | 首段 threshold 为 1，之后严格递减且大于 0。每段 id 唯一 |
+| phases | 首段 threshold 为 1，之后严格递减且大于 0。每段 id 唯一，scale 为 0.25 到 4 的实体缩放倍率，默认 1 |
+| combat | windupTicks、recoveryTicks 分别配置近战前后摇，整数 0 到 200，默认 0。spawnEffect 和 deathEffect 控制出生与死亡粒子，默认 false。详见[近战时序与控制](../docs/config.md#近战时序与控制) |
 | skill、skillLevel、skillRange、target | 后三项需要同阶段提供已注册的 skill。目标为 enemy、point 或 self，须与 Skill 定义一致。距离不超过视野且至多 64 格 |
 | drops | material 使用 Paper Material 名称，amount 为 1 到 64 的整数，chance 为 0 到 1 的概率 |
 | spawns | 固定点或区域刷怪，填写 world、x、y、z 和同一份配置中的模板 ID |
@@ -305,6 +306,7 @@ const catalog = defineMobs({
         id: "ruins_guard",
         yawOffset: 90,
         animations: {
+          spawn: "Appear", windup: "Prepare",
           idle: "Idle", walk: "Walk", melee: "Attack.A",
           cast: "Spell", hurt: "Hit", phaseChange: "Rage",
         },
@@ -316,7 +318,7 @@ const catalog = defineMobs({
 
 - `model.id` 必填，长度为 1 到 96 个字符。首字符为小写英文字母、数字或下划线，后面还允许点和连字符。不能带命名空间冒号。
 - `model.yawOffset` 为可选的水平朝向修正角，单位为度，范围为 -180 到 180，支持小数。默认 0 保留原生朝向。若模型制作时的正面与实体方向相反，可设为 180。
-- `model.animations` 可省略，也可只填写需要的动作。允许的键为 `idle`、`walk`、`melee`、`cast`、`hurt` 和 `phaseChange`，分别对应待机、移动、近战、施法、受伤和阶段变化。值允许大小写英文字母、数字、下划线、点和连字符，长度 1 到 96。
+- `model.animations` 可省略，也可只填写需要的动作。允许的键为 `spawn`、`windup`、`idle`、`walk`、`melee`、`cast`、`hurt` 和 `phaseChange`，分别对应出生、近战前摇、待机、移动、近战、施法、受伤和阶段变化。值允许大小写英文字母、数字、下划线、点和连字符，长度 1 到 96。
 - 子模板重写 `model` 时整段替换，仍须填写模型 ID。
 
 ## 事件规则与变量写入

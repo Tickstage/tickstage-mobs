@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 final class Commands implements TabExecutor {
     private static final List<String> READ = List.of("list", "inspect", "trace", "performance", "validate");
-    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export", "tune", "clearnear");
+    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export", "tune", "clearnear", "control");
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
@@ -29,6 +29,12 @@ final class Commands implements TabExecutor {
                 case "record", "stoprecord" -> {
                     if (args.length != 2) throw new IllegalArgumentException("/tmobs " + op + " <uuid>");
                     sender.sendMessage(plugin.recording(UUID.fromString(args[1]), op.equals("record")));
+                }
+                case "control" -> {
+                    if (args.length < 3 || args.length != ("clear".equals(args[2]) ? 3 : 4))
+                        throw new IllegalArgumentException("/tmobs control <uuid> <stun|silence|root|unstoppable> <1-1200> or clear");
+                    sender.sendMessage("controlled=" + plugin.control(UUID.fromString(args[1]), args[2],
+                            args.length == 4 ? Integer.parseInt(args[3]) : 0));
                 }
                 case "tune" -> sender.sendMessage(plugin.tune(args));
                 case "performance" -> sender.sendMessage(plugin.performance());
@@ -99,6 +105,8 @@ final class Commands implements TabExecutor {
             if (args[0].equals("spawn") || args[0].equals("clearnear")) choices.addAll(plugin.templates());
             else plugin.live().forEach(actor -> choices.add(actor.id().toString()));
         }
+        if (args.length == 3 && args[0].equals("control") && sender.hasPermission("tickstage.mobs.manage"))
+            choices.addAll(List.of("stun", "silence", "root", "unstoppable", "clear"));
         if (args.length == 3 && args[0].equals("tune") && sender.hasPermission("tickstage.mobs.manage"))
             choices.addAll(List.of("melee", "cast", "approach", "retreat", "wait", "clear"));
         return choices.stream().filter(s -> s.startsWith(args[args.length - 1])).toList();

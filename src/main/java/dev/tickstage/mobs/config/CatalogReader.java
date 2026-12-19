@@ -188,7 +188,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         keys("name", "entity", "ai", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
                 "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
-                "rewards", "model", "rules", "boss", "cadence", "integrations", "awareness");
+                "rewards", "model", "rules", "boss", "cadence", "integrations", "awareness", "combat");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -202,7 +202,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills");
+                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -228,7 +228,15 @@ record CatalogReader(String path, Map<?, ?> values) {
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
                 growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash), integrations(),
-                awareness(faction, sight, leash));
+                awareness(faction, sight, leash), combat());
+    }
+
+    private CombatSpec combat() {
+        if (!values.containsKey("combat")) return CombatSpec.DEFAULT;
+        var row = child("combat");
+        row.keys("windupTicks", "recoveryTicks", "spawnEffect", "deathEffect");
+        return new CombatSpec(row.integer("windupTicks", 0, 0, 200), row.integer("recoveryTicks", 0, 0, 200),
+                row.flag("spawnEffect"), row.flag("deathEffect"));
     }
 
     private Awareness awareness(String faction, double sight, double leash) {
@@ -303,7 +311,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         var animations = new LinkedHashMap<String, String>();
         if (row.values.containsKey("animations")) {
             var names = row.child("animations");
-            names.keys("idle", "walk", "melee", "cast", "hurt", "phaseChange");
+            names.keys("idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup");
             for (Object key : names.values.keySet()) {
                 String action = key.toString();
                 String name = names.text(action, null);
@@ -458,17 +466,18 @@ record CatalogReader(String path, Map<?, ?> values) {
 
     private Phase phase(String name, double threshold, double sight, Weights baseWeights) {
         double speed = number("speedMultiplier", 1, 0.05, 5);
+        double scale = number("scale", 1, 0.25, 4);
         Weights merged = weights(baseWeights);
         boolean hasSkill = values.containsKey("skill");
         boolean hasOptions = values.containsKey("skillLevel") || values.containsKey("skillRange")
                 || values.containsKey("target");
         if (values.containsKey("skills")) {
             if (hasSkill || hasOptions) throw bad("skills", "cannot combine with skill, skillLevel, skillRange or target");
-            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight));
+            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale);
         }
         if (!hasSkill && hasOptions) throw bad("skill", "required for skillLevel, skillRange or target");
         return new Phase(name, threshold, speed, hasSkill ? id("skill", text("skill", null)) : "",
-                integer("skillLevel", 1, 1, 1000), hasSkill ? range("skillRange", sight) : 0, target(), merged);
+                integer("skillLevel", 1, 1, 1000), hasSkill ? range("skillRange", sight) : 0, target(), merged, scale);
     }
 
     private List<SkillRule> skills(double sight) {

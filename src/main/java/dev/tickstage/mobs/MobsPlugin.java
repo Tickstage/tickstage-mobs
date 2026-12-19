@@ -195,6 +195,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 fights.put(group.key, group);
             }
             actor.appearance.sample(tick);
+            actor.appearance.cue("spawn");
+            if (spec.combat().spawnEffect())
+                mob.getWorld().spawnParticle(Particle.END_ROD, mob.getLocation().add(0, 1, 0), 18, .35, .6, .35, .02);
             actors.put(actor.id(), actor);
             if (point != null) population.merge(point, 1, Integer::sum);
             notify(SPAWN, actor);
@@ -438,6 +441,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         return true;
     }
 
+    @Override public boolean control(UUID id, String kind, int ticks) {
+        var actor = actors.get(id);
+        return actor != null && actor.control(kind, ticks, tick);
+    }
+
     @Override public boolean addThreat(UUID id, UUID player, double value) {
         var actor = actors.get(id);
         if (actor == null || !Actor.eligible(Bukkit.getPlayer(player))) return false;
@@ -500,6 +508,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             for (UUID peer : actor.encounterGroup.fight.members()) if (!peer.equals(actor.id())) remove(peer);
         actor.brain.die();
         detached(actor, DEATH);
+        if (actor.spec.combat().deathEffect())
+            actor.mob.getWorld().spawnParticle(Particle.SOUL, actor.mob.getLocation().add(0, 1, 0), 12, .35, .5, .35, .02);
         PersonalRewards rewards = actor.spec.rewards();
         if (rewards == null) return;
         Location at = actor.mob.getLocation();

@@ -29,6 +29,7 @@ mobs:
 | health | 20 | 最大生命，0.1–1024 |
 | speed | 1 | 导航速度倍率，0.05–5 |
 | damage | 4 | 基础近战伤害，0–2048 |
+| combat | 省略 | 近战前后摇、出生和死亡粒子 |
 | reach | 2.5 | 近战距离，0.1–16 |
 | attackTicks | 20 | 近战最小间隔，整数 1–72000 |
 | sight | 18 | 感知半径，reach 至 128 |
@@ -117,6 +118,8 @@ mobs:
       id: ruins_guard
       yawOffset: 180  # 模型正面与实际前进方向相反时使用
       animations:
+        spawn: Appear
+        windup: Prepare
         idle: Idle
         walk: Walk
         melee: Attack
@@ -127,7 +130,7 @@ mobs:
 
 - `model.id` 必填，长度 1–96。首字符允许小写英文字母、数字、下划线，后续还可使用点与连字符。纯数字 ID 须用引号包围。
 - `model.yawOffset` 按度设置水平朝向偏移，允许 -180 至 180，支持小数。默认 0，保留 ModelEngine 原生朝向。非零时由 Mobs 控制模型的水平朝向。若模型已朝向正确，省略此项即可。
-- `model.animations` 可省略或仅配置部分动作。键只允许 `idle`（待机）、`walk`（移动）、`melee`（近战）、`cast`（施法）、`hurt`（受伤）、`phaseChange`（转阶段）。动画名由 1–96 个大小写英文字母、数字、下划线、点或连字符组成。
+- `model.animations` 可省略或仅配置部分动作。键只允许 `spawn`（出生）、`windup`（近战前摇）、`idle`（待机）、`walk`（移动）、`melee`（近战）、`cast`（施法）、`hurt`（受伤）、`phaseChange`（转阶段）。动画名由 1–96 个大小写英文字母、数字、下划线、点或连字符组成。
 - 子模板若填写 `model` 会整段覆盖父模板的模型及动作映射，需重新指定 `id`。
 
 ## 小队协作
@@ -282,6 +285,38 @@ mobs:
 ```
 
 `players: false` 仅影响选敌。固定刷怪点的玩家激活条件仍然生效。省略 enemies 或 patrol 表示不使用对应功能，请勿填写空列表。
+
+## 近战时序与控制
+
+把以下字段放在怪物模板内，与 `entity` 同级。省略 `combat` 时近战前后摇为 0，出生和死亡粒子均关闭。
+
+```yaml
+combat:
+  windupTicks: 10
+  recoveryTicks: 5
+  spawnEffect: true
+  deathEffect: true
+```
+
+| combat 字段 | 默认值 | 规则 |
+|---|---|---|
+| windupTicks | 0 | 近战命中前等待时间，整数 0–200 tick |
+| recoveryTicks | 0 | 近战攻击后恢复时间，整数 0–200 tick |
+| spawnEffect | false | 生成时播放粒子，布尔值 |
+| deathEffect | false | 死亡时播放粒子，布尔值 |
+
+只有近战触发这里的前后摇。前后摇期间怪物不会自主移动或施法。切换目标、丢失视线、进入新阶段或被眩晕会取消前摇。命中前会再次检查攻击距离。结算按决策节拍处理，因此实际执行时点可能晚于配置的等待时间。模型可额外使用 `spawn` 和 `windup` 动画。
+
+通过 `/tmobs list` 获取实例 UUID。执行 `/tmobs control <uuid> <stun|root|silence|unstoppable> <1..1200>` 设置控制效果，最后一项是持续 tick 数。执行 `/tmobs control <uuid> clear` 清除控制。下表命令示例中的 `<uuid>` 请替换为实际实例 UUID。
+
+| 命令示例 | 效果 |
+|---|---|
+| `/tmobs control <uuid> stun 40` | 眩晕，阻断战斗并取消近战前摇 |
+| `/tmobs control <uuid> root 40` | 定身，仅禁止自主移动 |
+| `/tmobs control <uuid> silence 40` | 沉默，阻断施法 |
+| `/tmobs control <uuid> unstoppable 40` | 霸体，清除并免疫以上三种控制 |
+
+施加控制不会撤回已经释放的技能。
 
 ## 战斗移动
 
@@ -461,13 +496,16 @@ phases:
   - id: pressure
     threshold: 0.4
     speedMultiplier: 1.2
+    scale: 1.5
     skill: demo:attack
     skillLevel: 1
     skillRange: 10
     target: enemy
 ```
 
-`speedMultiplier` 默认 1，范围 0.05–5。使用技能时将 `demo:attack` 替换为服务器已安装的 Tickstage Skill 技能 ID。若任一阶段的技能或等级不可用，发布时该模板会列在 `unavailable` 中，无法生成。其他模板仍可使用。纯近战阶段省略技能相关字段。每个阶段可以使用下表的单技能写法，或使用下文的技能池。
+`speedMultiplier` 默认 1，范围 0.05–5。阶段的 `scale` 控制实体缩放倍率，默认为 1，范围 0.25–4，允许小数。
+
+使用技能时将 `demo:attack` 替换为服务器已安装的 Tickstage Skill 技能 ID。若任一阶段的技能或等级不可用，发布时该模板会列在 `unavailable` 中，无法生成。其他模板仍可使用。纯近战阶段省略技能相关字段。每个阶段可以使用下表的单技能写法，或使用下文的技能池。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|

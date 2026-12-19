@@ -52,6 +52,29 @@ final class SpawnArea {
     }
 
     private static Location pick(World world, SpawnPoint point, String mode, RandomGenerator rng, Size size) {
+        return pick(world, point, mode, rng, size, null);
+    }
+
+    static Location returnSpot(Actor actor) {
+        var home = actor.home;
+        if (!home.isChunkLoaded()) return null;
+        var initial = size(actor.spec.entity(), actor.spec.phases().getFirst().scale());
+        var size = new Size(Math.max(initial.width, actor.mob.getWidth()), Math.max(initial.height, actor.mob.getHeight()));
+        for (double radius : new double[]{0, 1.4}) {
+            var point = new SpawnPoint("home", actor.spec.id(), home.getWorld().getName(),
+                    home.getX(), home.getY(), home.getZ(), 20, 1, 16, radius, 1);
+            Location spot = pick(home.getWorld(), point, actor.spec.movement().mode(),
+                    java.util.concurrent.ThreadLocalRandom.current(), size, actor.mob);
+            if (spot != null) {
+                spot.setYaw(home.getYaw());
+                spot.setPitch(home.getPitch());
+                return spot;
+            }
+        }
+        return null;
+    }
+
+    private static Location pick(World world, SpawnPoint point, String mode, RandomGenerator rng, Size size, LivingEntity returning) {
         if (world == null) return null;
         int search = mode.equals("ground") ? point.searchHeight() : 0;
         int columns = point.radius() == 0 ? 1 : Math.min(MAX_COLUMNS, MAX_CANDIDATES / (2 * search + 1));
@@ -73,7 +96,7 @@ final class SpawnArea {
                 if (y < world.getMinHeight() || y + size.height > world.getMaxHeight()) continue;
                 if (!safe(world, mode, minX, maxX, minZ, maxZ, y, y + size.height)) continue;
                 var box = new BoundingBox(x - r, y, z - r, x + r, y + size.height, z + r);
-                if (world.getNearbyEntities(box, e -> e instanceof LivingEntity || e instanceof Vehicle).isEmpty())
+                if (world.getNearbyEntities(box, e -> e != returning && (e instanceof LivingEntity || e instanceof Vehicle)).isEmpty())
                     return new Location(world, x, y, z);
             }
         }

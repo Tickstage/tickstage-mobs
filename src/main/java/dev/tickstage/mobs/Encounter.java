@@ -51,7 +51,7 @@ final class Encounter {
         }
     }
 
-    boolean wiped(long tick, Map<UUID, Actor> actors) {
+    boolean wiped(long tick, Map<UUID, Actor> actors, Extensions hooks) {
         if (!fight.active()) return false;
         boolean present = false;
         int grace = 0;
@@ -60,9 +60,8 @@ final class Encounter {
             if (actor == null) continue;
             grace = Math.max(grace, actor.spec.boss().wipeTicks());
             if (present) continue;
-            double radius = actor.spec.leash();
             for (Player p : actor.home.getWorld().getPlayers()) {
-                if (Actor.eligible(p) && p.getLocation().distanceSquared(actor.home) <= radius * radius) {
+                if (actor.participant(p, hooks)) {
                     present = true;
                     break;
                 }
@@ -71,8 +70,23 @@ final class Encounter {
         return grace > 0 && fight.shouldReset(tick, present, grace);
     }
 
-    void reset() {
+    boolean reset(Map<UUID, Actor> actors) {
+        var members = new ArrayList<Actor>();
+        for (var id : fight.members()) {
+            var actor = actors.get(id);
+            if (actor == null || !actor.mob.isValid() || !actor.home.isChunkLoaded()) return false;
+            members.add(actor);
+        }
+        for (var actor : members)
+            if (!actor.returnHome()) return false;
+        for (var actor : members)
+            if (actors.get(actor.id()) != actor || !actor.mob.isValid()) return false;
         fight.reset();
         contribution.clear();
+        for (var actor : members) {
+            actor.reset();
+            synchronize(actor);
+        }
+        return true;
     }
 }

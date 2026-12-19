@@ -208,8 +208,21 @@ final class Actor {
                 && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE);
     }
 
+    boolean participant(Player player, Extensions hooks) {
+        return spec.awareness().players() && eligible(player) && player.getWorld() == home.getWorld()
+                && player.getLocation().distanceSquared(home) <= spec.leash() * spec.leash()
+                && hooks.combatAllowed(spec, player);
+    }
+
+    boolean returnHome() {
+        Location spot = SpawnArea.returnSpot(this);
+        if (spot == null) return false;
+        stop();
+        return mob.teleport(spot);
+    }
+
     void reset() {
-        contribution.clear();
+        if (encounterGroup == null) contribution.clear();
         enraged = false;
         control.clear();
         immuneUntil = 0;
@@ -343,7 +356,7 @@ final class Actor {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
-        if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), traits.maxHealth())) {
+        if ((encounterGroup != null || before != Brain.State.RETURNING) && phases.update(mob.getHealth(), traits.maxHealth())) {
             applyScale();
             memory.nextPhase();
             appearance.cue("phaseChange");
@@ -367,7 +380,8 @@ final class Actor {
             var awareness = spec.awareness();
             if (awareness.players()) {
                 for (Player p : at.getNearbyPlayers(spec.leash())) {
-                    if (eligible(p) && hooks.combatAllowed(spec, p)) observe(at, p, observed);
+                    if (encounterGroup != null ? participant(p, hooks) : eligible(p) && hooks.combatAllowed(spec, p))
+                        observe(at, p, observed);
                 }
             }
             if (!awareness.enemies().isEmpty()) {
@@ -419,9 +433,15 @@ final class Actor {
             }
             if (before == Brain.State.COMBAT) {
                 if (encounterGroup == null) contribution.clear();
-                memory.endCombat();
-                reaction.reset();
-                resetPlan();
+                if (encounterGroup == null) {
+                    memory.endCombat();
+                    reaction.reset();
+                    resetPlan();
+                } else {
+                    control.interrupt();
+                    revoke();
+                    reaction.skip();
+                }
                 hide();
             }
             pausedReturn = -1;
@@ -456,7 +476,13 @@ final class Actor {
                 returnSince += tick - pausedReturn;
                 pausedReturn = -1;
             }
-            if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
+            if (tick - returnSince > 400 || !home.isChunkLoaded()) {
+                if (encounterGroup == null) return false;
+                stop();
+                if (home.isChunkLoaded() && returnHome()) brain.reset();
+                returnSince = tick;
+                return true;
+            }
             navigation.toward("HOME", home, spec.speed(), tick);
             return true;
         }

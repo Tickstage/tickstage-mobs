@@ -288,7 +288,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         flushCleanup();
         for (Encounter group : List.copyOf(fights.values())) {
             group.reconcile(tick, actors);
-            if (group.wiped(tick, actors)) resetGroup(group);
+            if (group.wiped(tick, actors, hooks)) resetGroup(group);
         }
         for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
         long prepared = System.nanoTime();
@@ -330,7 +330,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                     if (state == Brain.State.COMBAT) notify(ENGAGE, actor);
                     if (oldState == Brain.State.COMBAT) {
                         notify(DISENGAGE, actor);
-                        for (UUID child : children(actor.id())) remove(child);
+                        for (UUID child : children(actor.id())) {
+                            var follower = actors.get(child);
+                            if (actor.encounterGroup == null || follower == null || !follower.phaseGuard) remove(child);
+                        }
                     }
                 }
                 if (!Objects.equals(oldTarget, actor.brain.target())) notify(TARGET, actor);
@@ -361,6 +364,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private void spawnGuard(Actor owner) {
         String guard = owner.spec.phases().get(owner.phaseIndex()).guard();
         if (guard.isEmpty()) return;
+        if (owner.encounterGroup != null && !owner.encounterGroup.fight.claimGuard(
+                owner.spec.phases().get(owner.phaseIndex()).id())) return;
         var template = catalog.mobs().get(guard);
         if (template == null) return;
         var at = owner.mob.getLocation();
@@ -470,19 +475,12 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     private boolean resetGroup(Encounter group) {
-        var ids = group.fight.members();
-        for (UUID id : ids) if (!actors.containsKey(id) || !actors.get(id).home.isChunkLoaded()) return false;
-        group.reset();
-        boolean success = true;
-        for (UUID id : ids) {
-            Actor actor = actors.get(id);
-            if (actor == null) continue;
-            if (!resetOne(id)) {
-                remove(id);
-                success = false;
-            }
+        if (!group.reset(actors)) return false;
+        for (var id : group.fight.members()) {
+            var actor = actors.get(id);
+            if (actor != null) afterReset(actor);
         }
-        return success;
+        return true;
     }
 
     @Override public boolean reset(UUID id) {
@@ -494,10 +492,14 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Actor actor = actors.get(id);
         if (actor == null || !actor.home.isChunkLoaded() || !actor.mob.teleport(actor.home)) return false;
         actor.reset();
-        actor.cadence.wake(tick);
-        for (UUID child : children(id)) remove(child);
-        notify(RESET, actor);
+        afterReset(actor);
         return true;
+    }
+
+    private void afterReset(Actor actor) {
+        actor.cadence.wake(tick);
+        for (UUID child : children(actor.id())) remove(child);
+        notify(RESET, actor);
     }
 
     @Override public boolean control(UUID id, String kind, int ticks) {
@@ -522,6 +524,15 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             }
         }
         return true;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void protectBoss(EntityDamageEvent event) {
+        Actor actor = actors.get(event.getEntity().getUniqueId());
+        if (actor == null || actor.encounterGroup == null) return;
+        if (actor.brain.state() == Brain.State.RETURNING ||
+                event.getDamageSource().getCausingEntity() instanceof Player p && !actor.participant(p, hooks))
+            event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

@@ -9,6 +9,7 @@ import java.util.UUID;
 public final class BossFight {
     private final Set<UUID> members = new LinkedHashSet<>();
     private Set<UUID> snapshot = Set.of();
+    private final Set<String> guards = new LinkedHashSet<>();
     private long started = -1;
     private long absentSince = -1;
     private double spent;
@@ -59,7 +60,12 @@ public final class BossFight {
         return tick - absentSince >= wipeTicks;
     }
 
+    public boolean claimGuard(String phase) {
+        return active() && guards.add(phase);
+    }
+
     public void reset() {
+        guards.clear();
         started = absentSince = -1;
         spent = rounding = 0;
     }

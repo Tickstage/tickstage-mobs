@@ -204,7 +204,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale", "staggerTicks", "guard");
+                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale", "staggerTicks", "guard", "breakDamage", "breakImmunityTicks");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -470,6 +470,10 @@ record CatalogReader(String path, Map<?, ?> values) {
         double speed = number("speedMultiplier", 1, 0.05, 5);
         double scale = number("scale", 1, 0.25, 4);
         int stagger = values.containsKey("staggerTicks") ? integer("staggerTicks", 0, 1, 1200) : 0;
+        if (stagger == 0 && (values.containsKey("breakDamage") || values.containsKey("breakImmunityTicks")))
+            throw bad("staggerTicks", "required by break settings");
+        double damage = values.containsKey("breakDamage") ? number("breakDamage", null, Double.MIN_VALUE, Double.MAX_VALUE) : 0;
+        int immunity = integer("breakImmunityTicks", 0, 0, 1200);
         String guard = optionalId("guard");
         Weights merged = weights(baseWeights);
         boolean hasSkill = values.containsKey("skill");
@@ -477,7 +481,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                 || values.containsKey("target");
         if (values.containsKey("skills")) {
             if (hasSkill || hasOptions) throw bad("skills", "cannot combine with skill, skillLevel, skillRange or target");
-            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale, stagger, guard);
+            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale, stagger, guard, damage, immunity);
         }
         if (!hasSkill && hasOptions) throw bad("skill", "required for skillLevel, skillRange or target");
         if (!hasSkill && stagger > 0) throw bad("staggerTicks", "requires skill or skills");
@@ -486,7 +490,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         double reach = hasSkill ? range("skillRange", sight) : 0;
         String target = target();
         List<SkillRule> rules = hasSkill ? List.of(new SkillRule(skill, level, target, 0, reach, 0, 0, 0, 1, "", 0)) : List.of();
-        return new Phase(name, threshold, speed, skill, level, reach, target, merged, rules, scale, stagger, guard);
+        return new Phase(name, threshold, speed, skill, level, reach, target, merged, rules, scale, stagger, guard, damage, immunity);
     }
 
     private List<SkillRule> skills(double sight) {

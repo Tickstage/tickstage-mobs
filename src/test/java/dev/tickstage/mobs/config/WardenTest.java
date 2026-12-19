@@ -21,8 +21,16 @@ class WardenTest {
         assertEquals("warden:ruin_guard", second.guard());
         for (var phase : boss.phases()) {
             assertEquals(1, phase.skillLevel());
-            assertEquals(16, phase.skillRange());
+            assertEquals(phase == first ? 16 : 7, phase.skillRange());
         }
+        assertEquals(5, second.breakDamage());
+        assertEquals(50, second.breakImmunityTicks());
+        assertEquals(0, first.breakDamage());
+        for (String value : new String[]{"0", "-1", ".inf", ".nan"})
+            assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
+                    source.replace("breakDamage: 5", "breakDamage: " + value)));
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(source.replace("staggerTicks: 40", "")));
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(source.replace("breakImmunityTicks: 50", "breakImmunityTicks: 1201")));
         for (var replacement : new String[]{"guard: missing", "guard: warden:ruin_warden", "staggerTicks: 0"})
             assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                     source.replace("guard: warden:ruin_guard", replacement)));

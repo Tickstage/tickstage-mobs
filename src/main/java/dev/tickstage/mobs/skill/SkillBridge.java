@@ -11,6 +11,7 @@ import java.lang.reflect.Method;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import dev.tickstage.mobs.config.SkillRule;
 
 public final class SkillBridge {
@@ -49,9 +50,10 @@ public final class SkillBridge {
         });
     }
 
-    public boolean interrupt(UUID caster) {
-        return call(false, false, (api, provider) -> (boolean)
-                api.interrupt.invoke(provider, caster));
+    public boolean interruptCast(Ticket ticket) {
+        if (ticket == null) return false;
+        return call(false, false, (api, provider) -> provider == ticket.provider.get()
+                && (boolean) api.tracking.interrupt.invoke(provider, ticket.handle));
     }
 
     public long cooldownRemaining(UUID caster, String id) {
@@ -89,21 +91,21 @@ public final class SkillBridge {
         }
     }
 
-    public Admission castTracked(UUID caster, UUID target, String id, int level, BooleanSupplier permit) {
-        return submit(caster, target, null, id, level, permit);
+    public Admission castTracked(UUID caster, UUID target, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients) {
+        return submit(caster, target, null, id, level, permit, recipients);
     }
 
-    public Admission castAtTracked(UUID caster, Location point, String id, int level, BooleanSupplier permit) {
+    public Admission castAtTracked(UUID caster, Location point, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients) {
         if (point == null || !point.isWorldLoaded()) return new Admission("INVALID_TARGET", null);
         World world = point.getWorld();
         if (world == null) return new Admission("INVALID_TARGET", null);
         point.checkFinite();
-        return submit(caster, null, new Point(world.getUID(), point.getX(), point.getY(), point.getZ(), point.getYaw()), id, level, permit);
+        return submit(caster, null, new Point(world.getUID(), point.getX(), point.getY(), point.getZ(), point.getYaw()), id, level, permit, recipients);
     }
 
     private record Point(UUID world, double x, double y, double z, float yaw) {}
 
-    private Admission submit(UUID caster, UUID target, Point point, String id, int level, BooleanSupplier permit) {
+    private Admission submit(UUID caster, UUID target, Point point, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients) {
         if (!permit.getAsBoolean()) return new Admission("REVOKED", null);
         if (caster == null) return new Admission("INVALID_CASTER", null);
         if (invoking) return new Admission("BUSY", null);
@@ -115,7 +117,21 @@ public final class SkillBridge {
             }
             Tracking tracking = api.tracking;
             Method submit = point == null ? tracking.cast : tracking.castAt;
-            Object response = submit.invoke(provider, caster, destination, id, level, permit);
+            BooleanSupplier live = () -> {
+                try {
+                    return services.load(api.type) == provider && permit.getAsBoolean();
+                } catch (RuntimeException | LinkageError failure) {
+                    return false;
+                }
+            };
+            Predicate<UUID> safe = recipient -> {
+                try {
+                    return recipient != null && live.getAsBoolean() && recipients.test(recipient);
+                } catch (RuntimeException | LinkageError failure) {
+                    return false;
+                }
+            };
+            Object response = submit.invoke(provider, caster, destination, id, level, live, safe);
             String result = ((Enum<?>) tracking.result.invoke(response)).name();
             Object handle = tracking.handle.invoke(response);
             return new Admission(result, handle == null ? null : new Ticket(provider, handle));
@@ -162,7 +178,8 @@ public final class SkillBridge {
             }
             return provider == null ? unavailable : action.invoke(binding, provider);
         } catch (InvocationTargetException ex) {
-            if (ex.getCause() instanceof Error fatal) throw fatal;
+            binding = null;
+            if (ex.getCause() instanceof Error fatal && !(fatal instanceof LinkageError)) throw fatal;
             return failure;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
             binding = null;
@@ -173,16 +190,17 @@ public final class SkillBridge {
     }
 
     private record Tracking(Method cast, Method castAt, Method result, Method handle, Method status,
-                            Method clear, Method phase, Method outcome, Method objects, Method zones,
+                            Method clear, Method interrupt, Method phase, Method outcome, Method objects, Method zones,
                             Method projectiles, Method effects, Method releasedAt, Method endedAt) {
         static Tracking resolve(Class<?> type, Method at) throws ReflectiveOperationException {
-            Method cast = type.getMethod("castTracked", UUID.class, UUID.class, String.class, int.class, BooleanSupplier.class);
+            Method cast = type.getMethod("castTracked", UUID.class, UUID.class, String.class, int.class, BooleanSupplier.class, Predicate.class);
             Class<?> response = cast.getReturnType();
             Method handle = response.getMethod("handle");
             Method status = type.getMethod("status", handle.getReturnType());
             Class<?> snapshot = status.getReturnType();
             return new Tracking(cast, at, response.getMethod("result"), handle, status,
-                    type.getMethod("clearCast", handle.getReturnType()), snapshot.getMethod("phase"),
+                    type.getMethod("clearCast", handle.getReturnType()), type.getMethod("interruptCast", handle.getReturnType()),
+                    snapshot.getMethod("phase"),
                     snapshot.getMethod("result"), snapshot.getMethod("objects"), snapshot.getMethod("zones"),
                     snapshot.getMethod("projectiles"), snapshot.getMethod("effects"),
                     snapshot.getMethod("releasedAt"), snapshot.getMethod("endedAt"));
@@ -199,11 +217,11 @@ public final class SkillBridge {
 
     private record Binding(Class<?> type, Method maxLevel, Method cooldown, Constructor<?> vector,
                            Constructor<?> ground, Method clearOwned, Tracking tracking,
-                           Method targetType, Method range, Method interrupt) {
+                           Method targetType, Method range) {
         static Binding resolve(Class<?> type) throws ReflectiveOperationException {
             for (Method method : type.getMethods()) {
-                if (!method.getName().equals("castAtTracked") || method.getParameterCount() != 5
-                        || method.getParameterTypes()[4] != BooleanSupplier.class) continue;
+                if (!method.getName().equals("castAtTracked") || method.getParameterCount() != 6
+                        || method.getParameterTypes()[4] != BooleanSupplier.class || method.getParameterTypes()[5] != Predicate.class) continue;
                 Class<?> point = method.getParameterTypes()[1];
                 Class<?> position = point.getMethod("position").getReturnType();
                 return new Binding(type, type.getMethod("maxLevel", String.class),
@@ -211,8 +229,7 @@ public final class SkillBridge {
                         position.getConstructor(double.class, double.class, double.class),
                         point.getConstructor(UUID.class, position, float.class),
                         type.getMethod("clearOwned", UUID.class), Tracking.resolve(type, method),
-                        type.getMethod("targetType", String.class), type.getMethod("range", String.class, int.class),
-                        type.getMethod("interrupt", UUID.class));
+                        type.getMethod("targetType", String.class), type.getMethod("range", String.class, int.class));
             }
             throw new NoSuchMethodException("Missing guarded castAtTracked");
         }

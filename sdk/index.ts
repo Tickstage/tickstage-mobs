@@ -72,6 +72,8 @@ export interface SkillOption {
 
 export interface Phase {
   staggerTicks?: number;
+  breakDamage?: number;
+  breakImmunityTicks?: number;
   guard?: string;
   skills?: readonly SkillOption[];
   weights?: Weights;
@@ -639,7 +641,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "guard", "staggerTicks", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "guard", "staggerTicks", "breakDamage", "breakImmunityTicks", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
     validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
@@ -651,6 +653,10 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
     previous = threshold;
     range(phase.speedMultiplier, p + ".speedMultiplier", 0.05, 5);
     range(phase.staggerTicks, p + ".staggerTicks", 1, 1200, true);
+    range(phase.breakDamage, p + ".breakDamage", Number.MIN_VALUE, Number.MAX_VALUE);
+    range(phase.breakImmunityTicks, p + ".breakImmunityTicks", 0, 1200, true);
+    if (phase.breakDamage !== undefined || phase.breakImmunityTicks !== undefined)
+      check(phase.staggerTicks !== undefined, p + ".staggerTicks", "required by break settings");
     if (phase.staggerTicks !== undefined) check(!!phase.skill || !!phase.skills?.length, p + ".staggerTicks", "requires skill");
     if (phase.guard !== undefined) id(phase.guard, p + ".guard");
     range(phase.scale, p + ".scale", 0.25, 4);

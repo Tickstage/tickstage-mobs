@@ -537,14 +537,17 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void hit(EntityDamageByEntityEvent event) {
+    public void hit(EntityDamageEvent event) {
         Actor actor = actors.get(event.getEntity().getUniqueId());
-        if (actor == null || !(event.getDamageSource().getCausingEntity() instanceof Player player)
-                || !Actor.eligible(player) || !Double.isFinite(event.getFinalDamage())) return;
+        if (actor == null || actor.mob.isInvulnerable() || actor.brain.state() == Brain.State.RETURNING
+                || !(event.getDamageSource().getCausingEntity() instanceof Player player)
+                || !Actor.eligible(player) || !Double.isFinite(event.getFinalDamage())
+                || player.getWorld() != actor.mob.getWorld() || !hooks.combatAllowed(actor.spec, player)) return;
         double damage = Math.min(actor.mob.getHealth(), event.getFinalDamage());
-        if (damage <= 0 || actor.brain.state() == dev.tickstage.mobs.ai.Brain.State.RETURNING) return;
-        if (event.getDamager() == player && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                && actor.mob.getHealth() > damage) actor.onPlayerStrike(tick);
+        if (damage <= 0) return;
+        boolean melee = event instanceof EntityDamageByEntityEvent hit && hit.getDamager() == player
+                && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK;
+        actor.onPlayerStrike(tick, damage, melee);
         actor.contribution.add(player.getUniqueId(), damage);
         addThreat(actor.id(), player.getUniqueId(), damage);
     }

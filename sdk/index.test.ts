@@ -1144,3 +1144,13 @@ test("warden phase requires a concrete guard and breakable skill", () => {
   assert.throws(() => mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]}}}), /unknown guard/);
   rejectMob({phases:[{id:"broken",staggerTicks:40}]}, "phases[0].staggerTicks");
 });
+
+test("phase break damage and immunity require a stagger window", () => {
+  const phase = {id:"strike", skill:"warden:sunder_cone", target:"aim", skillRange:7,
+    staggerTicks:40, breakDamage:5, breakImmunityTicks:20} as const;
+  assert.match(mobsYaml({mobs:{boss:{entity:"HUSK",phases:[phase]}}}), /"breakDamage": 5/);
+  for (const breakDamage of [0, -1, NaN, Infinity])
+    rejectMob({phases:[{...phase, breakDamage}]}, "phases[0].breakDamage");
+  rejectMob({phases:[{id:"strike",skill:"slash",breakDamage:5}]}, "phases[0].staggerTicks");
+  rejectMob({phases:[{...phase,breakImmunityTicks:1201}]}, "phases[0].breakImmunityTicks");
+});

@@ -8,6 +8,7 @@ import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import dev.tickstage.mobs.config.SkillRule;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,10 +34,10 @@ class SkillBridgeTest {
         double range(String id, int level);
         String targetType(String id);
         long cooldownRemaining(UUID caster, String id);
-        boolean interrupt(UUID caster);
+        boolean interruptCast(Handle handle);
         int clearOwned(UUID caster);
-        Tracked castTracked(UUID actor, UUID target, String id, int level, BooleanSupplier permit);
-        Tracked castAtTracked(UUID actor, Ground ground, String id, int level, BooleanSupplier permit);
+        Tracked castTracked(UUID actor, UUID target, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients);
+        Tracked castAtTracked(UUID actor, Ground ground, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients);
         State status(Handle handle);
         boolean clearCast(Handle handle);
     }
@@ -47,17 +48,20 @@ class SkillBridgeTest {
         private Handle cleared;
         private Runnable duringSubmit;
         private BooleanSupplier permit;
+        private Predicate<UUID> recipients;
         public String targetType(String id) { return id.equals("known") ? "aim" : ""; }
         public double range(String id, int level) { return 16; }
 
-        public Tracked castTracked(UUID actor, UUID enemy, String id, int level, BooleanSupplier permit) {
+        public Tracked castTracked(UUID actor, UUID enemy, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients) {
             this.permit = permit;
+            this.recipients = recipients;
             if (duringSubmit != null) duringSubmit.run();
             return new Tracked(cast(actor, enemy, id, level), handle);
         }
 
-        public Tracked castAtTracked(UUID actor, Ground where, String id, int level, BooleanSupplier permit) {
+        public Tracked castAtTracked(UUID actor, Ground where, String id, int level, BooleanSupplier permit, Predicate<UUID> recipients) {
             this.permit = permit;
+            this.recipients = recipients;
             return new Tracked(castAt(actor, where, id, level), null);
         }
 
@@ -102,7 +106,8 @@ class SkillBridgeTest {
             return Result.COOLDOWN;
         }
 
-        public boolean interrupt(UUID owner) {
+        public boolean interruptCast(Handle owner) {
+            if (owner != handle) return false;
             cancelled = true;
             return true;
         }
@@ -127,26 +132,30 @@ class SkillBridgeTest {
         var bridge = bridge(Tracking.class);
         assertFalse(bridge.available());
         assertEquals(-1, bridge.cooldownRemaining(caster, "known"));
-        assertEquals("UNAVAILABLE", bridge.castTracked(caster, target, "known", 1, () -> true).result());
-        assertFalse(bridge.interrupt(caster));
+        assertEquals("UNAVAILABLE", bridge.castTracked(caster, target, "known", 1, () -> true, p -> true).result());
+        assertFalse(bridge.interruptCast(null));
         assertEquals(-1, bridge.clearOwned(caster));
 
         var old = service = new Service();
         assertTrue(bridge.available());
         assertEquals(22, bridge.cooldownRemaining(caster, "known"));
         assertEquals(-1, bridge.cooldownRemaining(caster, "missing"));
-        assertEquals("ACCEPTED", bridge.castTracked(caster, target, "known", 3, () -> true).result());
+        var oldCast = bridge.castTracked(caster, target, "known", 3, () -> true, p -> true);
+        assertEquals("ACCEPTED", oldCast.result());
         assertEquals(caster, old.caster);
         assertEquals(target, old.target);
         assertEquals(3, old.level);
 
         service = new Service();
-        assertTrue(bridge.interrupt(caster));
+        assertFalse(bridge.interruptCast(oldCast.ticket()));
+        assertFalse(service.cancelled);
+        var current = bridge.castTracked(caster, target, "known", 3, () -> true, p -> true);
+        assertTrue(bridge.interruptCast(current.ticket()));
         assertFalse(old.cancelled);
         assertTrue(service.cancelled);
         service = null;
         assertFalse(bridge.available());
-        assertEquals("UNAVAILABLE", bridge.castTracked(caster, target, "known", 3, () -> true).result());
+        assertEquals("UNAVAILABLE", bridge.castTracked(caster, target, "known", 3, () -> true, p -> true).result());
         assertEquals(1, old.calls);
         service = new Service();
         assertEquals(3, bridge.clearOwned(caster));
@@ -156,7 +165,7 @@ class SkillBridgeTest {
     @Test void pointRejectsAnUnloadedWorld() {
         service = new Service();
         assertEquals("INVALID_TARGET", bridge(Tracking.class).castAtTracked(caster,
-                new Location(null, 1, 2, 3), "known", 1, () -> true).result());
+                new Location(null, 1, 2, 3), "known", 1, () -> true, p -> true).result());
         assertEquals(0, service.calls);
     }
 
@@ -164,7 +173,7 @@ class SkillBridgeTest {
         service = new Service();
         var bridge = bridge(Tracking.class);
         service.fail = true;
-        assertEquals("ERROR", bridge.castTracked(caster, target, "known", 1, () -> true).result());
+        assertEquals("ERROR", bridge.castTracked(caster, target, "known", 1, () -> true, p -> true).result());
         assertEquals(1, service.calls);
         assertEquals(3, bridge.clearOwned(caster));
     }
@@ -173,14 +182,14 @@ class SkillBridgeTest {
         service = new Service();
         var bridge = bridge(Runnable.class);
         assertFalse(bridge.available());
-        assertEquals("ERROR", bridge.castTracked(caster, target, "known", 1, () -> true).result());
+        assertEquals("ERROR", bridge.castTracked(caster, target, "known", 1, () -> true, p -> true).result());
         assertEquals(0, service.calls);
     }
 
     @Test void tracksTimelineAndSurvivingObjectsWithoutConfusingServiceGenerations() {
         service = new Service();
         var bridge = bridge(Tracking.class);
-        var request = bridge.castTracked(caster, target, "known", 1, () -> true);
+        var request = bridge.castTracked(caster, target, "known", 1, () -> true, p -> true);
         assertEquals("ACCEPTED", request.result());
         assertNotNull(request.ticket());
         service.state = new State(Phase.PREPARING, Result.ACCEPTED, 0, 0, 0, 0, -1, -1);
@@ -207,11 +216,11 @@ class SkillBridgeTest {
         service = new Service();
         var bridge = bridge(Tracking.class);
         service.duringSubmit = () -> {
-            assertEquals("BUSY", bridge.castTracked(caster, target, "known", 2, () -> true).result());
+            assertEquals("BUSY", bridge.castTracked(caster, target, "known", 2, () -> true, p -> true).result());
             assertEquals(-1, bridge.clearOwned(caster));
-            assertFalse(bridge.interrupt(caster));
+            assertFalse(bridge.interruptCast(null));
         };
-        assertEquals("ACCEPTED", bridge.castTracked(caster, target, "known", 1, () -> true).result());
+        assertEquals("ACCEPTED", bridge.castTracked(caster, target, "known", 1, () -> true, p -> true).result());
         assertEquals(1, service.calls);
         assertFalse(service.cancelled);
         assertEquals(3, bridge.clearOwned(caster));
@@ -230,11 +239,32 @@ class SkillBridgeTest {
         assertNotNull(bridge.problem(rule("known", "aim", 5, 16)));
         assertNotNull(bridge.problem(rule("known", "aim", 1, 16.01)));
         var live = new java.util.concurrent.atomic.AtomicBoolean(true);
-        assertNotNull(bridge.castTracked(caster, null, "known", 1, live::get).ticket());
+        assertNotNull(bridge.castTracked(caster, null, "known", 1, live::get, p -> true).ticket());
         assertNull(service.target);
         live.set(false);
         assertFalse(service.permit.getAsBoolean());
-        assertEquals("REVOKED", bridge.castTracked(caster, null, "known", 1, live::get).result());
+        assertEquals("REVOKED", bridge.castTracked(caster, null, "known", 1, live::get, p -> true).result());
         assertEquals(1, service.calls);
+    }
+
+    @Test void liveProtectionFailsClosedAndCannotOutliveCast() {
+        service = new Service();
+        var bridge = bridge(Tracking.class);
+        var live = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var allowed = new java.util.HashSet<UUID>();
+        bridge.castTracked(caster, null, "known", 1, live::get, id -> {
+            if (id.equals(caster)) throw new IllegalStateException();
+            return allowed.contains(id);
+        });
+        assertFalse(service.recipients.test(target));
+        allowed.add(target);
+        assertTrue(service.recipients.test(target));
+        assertFalse(service.recipients.test(caster));
+        assertFalse(service.recipients.test(null));
+        allowed.clear();
+        assertFalse(service.recipients.test(target));
+        allowed.add(target);
+        live.set(false);
+        assertFalse(service.recipients.test(target));
     }
 }

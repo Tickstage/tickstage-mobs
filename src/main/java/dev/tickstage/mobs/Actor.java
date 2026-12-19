@@ -44,7 +44,9 @@ final class Actor {
     private SkillBridge.Ticket ticket;
     private SkillRule selected, pending;
     private long submitted, pausedReturn = -1;
-    private long generation, breaks;
+    private long generation, breaks, immuneUntil;
+    private BreakWindow breakWindow;
+    private int castFailures;
     private long lastBreak = -1, staggerUntil = -1;
     private final List<SkillBridge.Ticket> residual = new ArrayList<>();
     long releases;
@@ -91,22 +93,32 @@ final class Actor {
             pollCast(now);
             if (ticket != null && pending != null) {
                 generation++;
-                skills.interrupt(id());
+                skills.interruptCast(ticket);
             }
         }
         cadence.wake(now);
         return true;
     }
 
-    void onPlayerStrike(long tick) {
-        int stagger = phases.current().staggerTicks();
-        if (stagger == 0 || ticket == null || pending == null || control.active("unstoppable", tick)) return;
-        var status = skills.status(ticket);
-        if (status == null || status.finished() || status.releasedAt() >= 0 || !skills.interrupt(id())) return;
+    void onPlayerStrike(long tick, double damage, boolean melee) {
+        var phase = phases.current();
+        int stagger = phase.staggerTicks();
+        if (stagger == 0 || tick < immuneUntil || breakWindow == null || pending == null || ticket == null
+                || control.active("unstoppable", tick) || !allowed(generation)) return;
+        double remaining = mob.getHealth() - damage;
+        int next = phases.index() + 1;
+        if (remaining <= 0 || next < spec.phases().size() && remaining <= spec.phases().get(next).threshold() * traits.maxHealth())
+            return;
+        var current = ticket;
+        var status = skills.status(current);
+        if (!breakWindow.hit(status, damage, melee, phase.breakDamage()) || !skills.interruptCast(current)
+                || ticket != current) return;
+        breakWindow = null;
         generation++;
         breaks++;
         lastBreak = tick;
         staggerUntil = tick + stagger;
+        immuneUntil = staggerUntil + phase.breakImmunityTicks();
         control.apply("stun", stagger, tick);
         nextCast = tick + stagger;
         stop();
@@ -182,7 +194,8 @@ final class Actor {
     String routine() { return reaction.routine(); }
 
     String trace(long tick) {
-        return describe() + " breaks=" + breaks + " lastBreak=" + lastBreak + " staggerUntil=" + staggerUntil + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
+        return describe() + " breaks=" + breaks + " breakDamage=" + (breakWindow == null ? 0 : breakWindow.damage())
+                + " immuneUntil=" + immuneUntil + " lastBreak=" + lastBreak + " staggerUntil=" + staggerUntil + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
                 + " recovery=" + control.recovering(tick) + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
@@ -199,6 +212,7 @@ final class Actor {
         contribution.clear();
         enraged = false;
         control.clear();
+        immuneUntil = 0;
         patrol.reset();
         brain.reset();
         last = null;
@@ -235,6 +249,7 @@ final class Actor {
         if (ticket != null) skills.clearCast(ticket);
         for (var prior : residual) skills.clearCast(prior);
         residual.clear();
+        breakWindow = null;
         ticket = null;
         pending = null;
     }
@@ -254,6 +269,11 @@ final class Actor {
         selected = null;
         lastAttempt = lastRelease = castResult = "-";
         nextCast = 0;
+        castFailures = 0;
+    }
+
+    private void deferCast(long tick) {
+        nextCast = tick + Math.min(100, 10 << Math.min(4, ++castFailures));
     }
 
     private void pollCast(long tick) {
@@ -261,22 +281,24 @@ final class Actor {
         var status = skills.status(ticket);
         if (status == null) {
             castResult = "UNKNOWN";
-            pending = null;
-            ticket = null;
-            nextCast = Long.MAX_VALUE;
+            revoke();
+            deferCast(tick);
             return;
         }
         if (pending != null && status.releasedAt() >= 0) {
             planner.released(pending, ticket.releaseTick(submitted, tick, status));
             lastRelease = pending.id();
+            castFailures = 0;
             releases++;
             appearance.cue("cast");
             reaction.signal("released");
             pending = null;
+            breakWindow = null;
         }
         castResult = status.phase();
         if (status.finished()) {
             castResult += "/" + status.result();
+            breakWindow = null;
             if (!status.drained()) residual.add(ticket);
             ticket = null;
             pending = null;
@@ -544,6 +566,7 @@ final class Actor {
             String issue = skills.problem(selected);
             if (issue != null) {
                 castResult = issue;
+                deferCast(tick);
                 return true;
             }
             Location point = null;
@@ -562,11 +585,15 @@ final class Actor {
             }
             long epoch = generation;
             java.util.function.BooleanSupplier permit = () -> allowed(epoch);
+            java.util.function.Predicate<UUID> recipients = uuid -> {
+                Player player = Bukkit.getPlayer(uuid);
+                return eligible(player) && player.getWorld() == mob.getWorld() && hooks.combatAllowed(spec, player);
+            };
             casts++;
             var admission = switch (selected.target()) {
-                case "point" -> skills.castAtTracked(id(), point, selected.id(), selected.level(), permit);
-                case "self", "aim" -> skills.castTracked(id(), null, selected.id(), selected.level(), permit);
-                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level(), permit);
+                case "point" -> skills.castAtTracked(id(), point, selected.id(), selected.level(), permit, recipients);
+                case "self", "aim" -> skills.castTracked(id(), null, selected.id(), selected.level(), permit, recipients);
+                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level(), permit, recipients);
             };
             ticket = admission.ticket();
             if (!allowed(epoch)) {
@@ -575,8 +602,12 @@ final class Actor {
             }
             castResult = admission.result();
             pending = ticket == null ? null : selected;
+            breakWindow = ticket != null && current.staggerTicks() > 0 ? new BreakWindow() : null;
+            if (ticket == null && (castResult.equals("ERROR") || castResult.equals("UNAVAILABLE"))) {
+                generation++;
+                deferCast(tick);
+            }
             pollCast(tick);
-            if (castResult.equals("ERROR")) nextCast = Long.MAX_VALUE;
         }
         return true;
     }

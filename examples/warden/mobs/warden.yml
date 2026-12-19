@@ -22,8 +22,10 @@ mobs:
         skill: warden:sunder_cone
         skillLevel: 1
         target: aim
-        skillRange: 16
+        skillRange: 7
         staggerTicks: 40
+        breakDamage: 5
+        breakImmunityTicks: 50
         guard: warden:ruin_guard
   warden:ruin_guard:
     entity: HUSK

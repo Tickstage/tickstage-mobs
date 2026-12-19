@@ -32,6 +32,7 @@ mobs:
 | reach | 2.5 | 近战距离，0.1–16 |
 | attackTicks | 20 | 近战最小间隔，整数 1–72000 |
 | sight | 18 | 感知半径，reach 至 128 |
+| awareness | 见下表 | 玩家与阵营选敌、视野角度、近距离感知与相对巡逻点 |
 | leash | 32 与 sight 的较大值 | 归位半径，sight 至 256 |
 | cadence | 见下表 | 待机决策间隔和远距离降频范围 |
 | loseSightTicks | 60 | 失去视线后的宽限时间，整数 0–72000 |
@@ -239,6 +240,48 @@ mobs:
 | sleepRadius | leash | sight 至 256 格 |
 
 希望待机也按战斗频率决策时，可将 `idleTicks` 和 `sleepTicks` 同时设为 5。
+
+## 感知、阵营选敌与巡逻
+
+模板可通过 `awareness` 调整选敌范围并设置巡逻路线。省略时保留默认的玩家选敌，不主动搜索其他阵营。子模板重写 awareness 时整段替换，约束按合并后的 faction、sight 和 leash 校验。
+
+| awareness 字段 | 默认值 | 约束与用途 |
+|---|---|---|
+| players | true | 是否将玩家纳入选敌范围 |
+| enemies | 省略 | 1 到 16 个不重复的敌对阵营 ID，不可包含自身阵营。只匹配 Tickstage Mobs 管理的其他怪物 |
+| fov | 360 | 视野角度，1 到 360 度 |
+| hearing | 0 | 近距离感知半径，0 到 sight。范围内可以发现身后目标，但仍要通过视线遮挡检查 |
+| patrol | 省略 | 1 到 16 个相对于出生位置的水平偏移点。每点填写 x 和 z，分别在 -128 到 128 之间，水平距离不得超过 leash |
+| pauseTicks | 20 | 巡逻点停留时间，0 到 1200 的整数 |
+
+下例中，scout 不攻击玩家，只把受管的蓝方成员列为敌人。它在出生点与 X 正方向 5 格处巡逻，视野角为 120 度。身后 3 格内的蓝方成员若未被挡住，也能被发现。阵营敌对关系由各模板单独声明，rival 未配置反向敌对。
+
+```yaml
+mobs:
+  scout:
+    entity: HUSK
+    faction: red
+    awareness:
+      players: false
+      enemies: [blue]
+      fov: 120
+      hearing: 3
+      patrol:
+        - {x: 5, z: 0}
+        - {x: 0, z: 0}
+      pauseTicks: 20
+  neutral:
+    entity: HUSK
+    faction: red
+    awareness: {players: false}
+  rival:
+    entity: HUSK
+    faction: blue
+    health: 80
+    awareness: {players: false}
+```
+
+`players: false` 仅影响选敌。固定刷怪点的玩家激活条件仍然生效。省略 enemies 或 patrol 表示不使用对应功能，请勿填写空列表。
 
 ## 战斗移动
 

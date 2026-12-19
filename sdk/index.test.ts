@@ -1004,3 +1004,61 @@ test("AI preset validation checks inherited and sight-clamped movement defaults"
     child: { extends: "mage", ai: "ranged" },
   } }), /mobs.child.movement.strafeRadius:/);
 });
+
+test("awareness exports explicit player targeting and relative patrol points without defaults", () => {
+  const yaml = mobsYaml({ mobs: {
+    scout: { entity: "HUSK", faction: "red", awareness: {
+      players: false, enemies: ["blue"], fov: 120, hearing: 3, pauseTicks: 20,
+      patrol: [{ x: 5, z: 0 }, { x: 0, z: 0 }],
+    } },
+    neutral: { entity: "HUSK", faction: "red", awareness: { players: false } },
+    rival: { entity: "HUSK", faction: "blue", health: 80, awareness: { players: false } },
+    legacy: { entity: "ZOMBIE" },
+  } });
+  assert.equal(yaml.match(/"players": false/g)?.length, 3);
+  assert.equal(yaml.match(/"awareness":/g)?.length, 3);
+  assert.match(yaml, /"enemies":\s+- "blue"/);
+  assert.match(yaml, /"patrol":\s+-\s+"x": 5\s+"z": 0\s+-\s+"x": 0\s+"z": 0/);
+  assert.equal(yaml.match(/"fov":/g)?.length, 1);
+});
+
+test("awareness enforces faction and sensory constraints after inheritance", () => {
+  const enemies = Array.from({ length: 16 }, (_, i) => "pack:unit." + i);
+  defineMobs({ mobs: {
+    a: { entity: "HUSK", awareness: { players: true, enemies, fov: 1, hearing: 0, pauseTicks: 0 } },
+    b: { extends: "a", sight: 32, awareness: { fov: 360, hearing: 32, pauseTicks: 1200 } },
+    c: { extends: "a", faction: enemies[0], awareness: { players: false } },
+  } });
+  for (const awareness of [[], false, "yes", null]) rejectMob({ awareness }, "awareness");
+  for (const [field, invalid] of Object.entries({
+    players: ["true", 1], fov: [0.9, 361, NaN], hearing: [-1, 18.01, Infinity],
+    enemies: [[], [...enemies, "extra"], "foe"], pauseTicks: [-1, 1201, 1.5], unknown: [1],
+  })) for (const value of invalid) rejectMob({ awareness: { [field]: value } }, "awareness." + field);
+  rejectMob({ awareness: { enemies: ["red", "red"] } }, "awareness.enemies[1]");
+  for (const bad of ["neutral", "FOE", "bad/id", null]) rejectMob({ awareness: { enemies: [bad] } }, "awareness.enemies[0]");
+  const base = { entity: "HUSK", awareness: { enemies: ["red"], hearing: 12 } } as const;
+  assert.throws(() => defineMobs({ mobs: { base, child: { extends: "base", faction: "red" } } }),
+    /mobs.child.awareness.enemies\[0\]:/);
+  assert.throws(() => defineMobs({ mobs: { base, child: { extends: "base", sight: 10 } } }),
+    /mobs.child.awareness.hearing:/);
+});
+
+test("patrol checks both offsets and radial leash, including the implicit leash", () => {
+  const patrol = Array.from({ length: 16 }, (_, i) => ({ x: i, z: 0 }));
+  defineMobs({ mobs: {
+    max: { entity: "HUSK", leash: 256, awareness: { patrol: [{ x: -128, z: 128 }] } },
+    edge: { entity: "HUSK", sight: 50, awareness: { patrol: [{ x: 30, z: 40 }] } },
+    full: { entity: "HUSK", awareness: { patrol } },
+  } });
+  for (const invalid of [[], [...patrol, { x: 0, z: 0 }], {}]) rejectMob({ awareness: { patrol: invalid } }, "awareness.patrol");
+  for (const [axis, invalid] of Object.entries({ x: [-128.1, NaN, "0"], z: [128.1, -Infinity], y: [0] }))
+    for (const value of invalid)
+      rejectMob({ leash: 256, awareness: { patrol: [{ x: 0, z: 0, [axis]: value }] } }, "awareness.patrol[0]." + axis);
+  rejectMob({ awareness: { patrol: [{ z: 1 }] } }, "awareness.patrol[0].x");
+  rejectMob({ awareness: { patrol: [{ x: 1 }] } }, "awareness.patrol[0].z");
+  rejectMob({ awareness: { patrol: [{ x: 24, z: 24 }] } }, "awareness.patrol[0]");
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "HUSK", leash: 40, awareness: { patrol: [{ x: 30, z: 0 }] } },
+    child: { extends: "base", leash: 24 },
+  } }), /mobs.child.awareness.patrol\[0\]:/);
+});

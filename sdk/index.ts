@@ -133,6 +133,20 @@ export interface Squad {
   ttlTicks?: number;
 }
 
+export interface PatrolPoint {
+  x: number;
+  z: number;
+}
+
+export interface Awareness {
+  players?: boolean;
+  enemies?: readonly string[];
+  fov?: number;
+  hearing?: number;
+  patrol?: readonly PatrolPoint[];
+  pauseTicks?: number;
+}
+
 export interface Cadence {
   idleTicks?: number;
   sleepTicks?: number;
@@ -164,6 +178,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  awareness?: Awareness;
   ai?: AiPreset;
   integrations?: Integrations;
   cadence?: Cadence;
@@ -435,6 +450,41 @@ function validateGrowth(growth: Growth | undefined, path: string) {
   range(growth.eliteDamage, path + ".eliteDamage", 1, 10);
 }
 
+function validateAwareness(senses: Awareness | undefined, path: string, faction: string, sight: number, leash: number) {
+  if (senses === undefined) return;
+  mapping(senses, path, ["players", "enemies", "fov", "hearing", "patrol", "pauseTicks"]);
+  if (senses.players !== undefined)
+    check(typeof senses.players === "boolean", path + ".players", "expected boolean");
+  range(senses.fov, path + ".fov", 1, 360);
+  range(senses.hearing, path + ".hearing", 0, sight);
+  range(senses.pauseTicks, path + ".pauseTicks", 0, 1200, true);
+  if (senses.enemies !== undefined) {
+    const enemies = list(senses.enemies, path + ".enemies");
+    check(enemies.length >= 1 && enemies.length <= 16, path + ".enemies", "expected 1 to 16 factions");
+    const seen = new Set<string>();
+    for (const [i, enemy] of enemies.entries()) {
+      const at = path + ".enemies[" + i + "]";
+      id(enemy, at);
+      check(enemy !== faction, at, "cannot target own faction");
+      check(!seen.has(enemy), at, "duplicate enemy faction");
+      seen.add(enemy);
+    }
+  }
+  if (senses.patrol !== undefined) {
+    const patrol = list(senses.patrol, path + ".patrol");
+    check(patrol.length >= 1 && patrol.length <= 16, path + ".patrol", "expected 1 to 16 patrol points");
+    for (const [i, point] of patrol.entries()) {
+      const at = path + ".patrol[" + i + "]";
+      mapping(point, at, ["x", "z"]);
+      for (const axis of ["x", "z"] as const) {
+        check(point[axis] !== undefined, at + "." + axis, "missing offset");
+        range(point[axis], at + "." + axis, -128, 128);
+      }
+      check(Math.hypot(point.x, point.z) <= leash, at, "patrol point outside leash");
+    }
+  }
+}
+
 function validateCadence(cadence: Cadence | undefined, path: string, sight: number) {
   if (cadence === undefined) return;
   mapping(cadence, path, ["idleTicks", "sleepTicks", "sleepRadius"]);
@@ -511,7 +561,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
     "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence",
-    "integrations", "ai"]);
+    "integrations", "ai", "awareness"]);
   if (mob.ai !== undefined) check(aiPresets.includes(mob.ai), path + ".ai", "unknown AI preset");
   if (mob.integrations !== undefined) {
     const p = path + ".integrations";
@@ -541,6 +591,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   range(mob.threatDecay, path + ".threatDecay", 0, 1);
   range(mob.switchRatio, path + ".switchRatio", 1, 100);
   if (mob.faction !== undefined) id(mob.faction, path + ".faction");
+  validateAwareness(mob.awareness, path + ".awareness", mob.faction ?? "neutral", sight, mob.leash ?? Math.max(32, sight));
   range(mob.assistRadius, path + ".assistRadius", 0, 128, true);
   range(mob.keepDistance, path + ".keepDistance", 0, sight);
   const presetDistance = mob.ai === "ranged" ? 6 : mob.ai === "caster" ? 4 : 0;

@@ -1,6 +1,7 @@
 package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.ai.Brain;
+import dev.tickstage.mobs.ai.Patrol;
 import dev.tickstage.mobs.ai.LiveTuning;
 import dev.tickstage.mobs.ai.PhaseMachine;
 import dev.tickstage.mobs.ai.SkillPlanner;
@@ -14,6 +15,7 @@ import java.util.*;
 
 final class Actor {
     final Mob mob;
+    private final Patrol patrol = new Patrol();
     final Appearance appearance;
     final Memory memory = new Memory();
     final MobTemplate spec;
@@ -143,6 +145,7 @@ final class Actor {
     void reset() {
         contribution.clear();
         enraged = false;
+        patrol.reset();
         brain.reset();
         last = null;
         stop();
@@ -207,8 +210,42 @@ final class Actor {
         }
     }
 
+    private boolean hostile(Actor other) {
+        return other != null && other != this && other.mob.getWorld() == mob.getWorld()
+                && (encounterGroup == null || other.encounterGroup != encounterGroup)
+                && spec.awareness().enemies().contains(other.spec.faction())
+                && other.mob.isValid() && !other.mob.isDead() && !other.mob.isInvulnerable();
+    }
+
+    private void observe(Location at, LivingEntity candidate, List<Brain.Seen> observed) {
+        Location point = candidate.getLocation();
+        double distance = at.distance(point);
+        if (distance > spec.leash()) return;
+        var senses = spec.awareness();
+        UUID key = candidate.getUniqueId();
+        if (!key.equals(brain.target()) && !Patrol.detects(at.getYaw(), point.getX() - at.getX(),
+                point.getZ() - at.getZ(), distance, senses.fov(), senses.hearing())) return;
+        observed.add(new Brain.Seen(key, distance, mob.hasLineOfSight(candidate)));
+    }
+
+    private void patrol(Location at, long tick, double speed) {
+        var route = spec.awareness().patrol();
+        var point = route.get(patrol.index());
+        boolean reached = at.distanceSquared(home.clone().add(point.x(), 0, point.z())) <= 1.5;
+        int index = patrol.step(tick, route.size(), reached, spec.awareness().pauseTicks());
+        if (index < 0) {
+            stop();
+            return;
+        }
+        point = route.get(index);
+        Location destination = home.clone().add(point.x(), 0, point.z());
+        if (destination.isChunkLoaded() && destination.getWorld().getWorldBorder().isInside(destination))
+            navigation.toward("PATROL", destination, speed, tick);
+        else stop();
+    }
+
     // False requests safe retirement, never a forced chunk load or an unverified teleport.
-    boolean step(long tick, Extensions hooks) {
+    boolean step(long tick, Extensions hooks, Map<UUID, Actor> actors) {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
@@ -226,11 +263,15 @@ final class Actor {
         selected = null;
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
-            for (Player p : at.getNearbyPlayers(spec.leash())) {
-                if (!eligible(p) || !hooks.combatAllowed(spec, p)) continue;
-                double distance = at.distance(p.getLocation());
-                if (distance > spec.leash()) continue;
-                observed.add(new Brain.Seen(p.getUniqueId(), distance, mob.hasLineOfSight(p)));
+            var awareness = spec.awareness();
+            if (awareness.players()) {
+                for (Player p : at.getNearbyPlayers(spec.leash())) {
+                    if (eligible(p) && hooks.combatAllowed(spec, p)) observe(at, p, observed);
+                }
+            }
+            if (!awareness.enemies().isEmpty()) {
+                for (var other : actors.values())
+                    if (hostile(other)) observe(at, other.mob, observed);
             }
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
@@ -316,12 +357,20 @@ final class Actor {
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
         }
-        Player target = last.target() == null ? null : Bukkit.getPlayer(last.target());
+        if (state == Brain.State.IDLE && !spec.awareness().patrol().isEmpty()) {
+            patrol(at, tick, speed);
+            return true;
+        }
+        if (state != Brain.State.IDLE) patrol.reset();
+        var rival = last.target() == null ? null : actors.get(last.target());
+        LivingEntity target = last.target() == null ? null :
+                rival == null ? Bukkit.getPlayer(last.target()) : rival.mob;
         if (!Objects.equals(previousTarget, last.target())) {
             stop();
             lastSeen = null;
         }
-        if (!eligible(target) || target.getWorld() != mob.getWorld() || !hooks.combatAllowed(spec, target)) {
+        if (target == null || target.getWorld() != mob.getWorld() ||
+                (target instanceof Player player ? !eligible(player) || !hooks.combatAllowed(spec, player) : !hostile(rival))) {
             stop();
             return true;
         }

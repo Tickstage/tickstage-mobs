@@ -286,7 +286,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 var oldState = actor.brain.state();
                 var oldTarget = actor.brain.target();
                 int oldPhase = actor.phaseIndex();
-                if (!actor.step(tick, hooks)) {
+                if (!actor.step(tick, hooks, actors)) {
                     remove(actor.id());
                     return;
                 }

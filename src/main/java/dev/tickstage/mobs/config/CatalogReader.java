@@ -188,7 +188,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         keys("name", "entity", "ai", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
                 "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
-                "rewards", "model", "rules", "boss", "cadence", "integrations");
+                "rewards", "model", "rules", "boss", "cadence", "integrations", "awareness");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -218,15 +218,49 @@ record CatalogReader(String path, Map<?, ?> values) {
             drops.add(row.drop());
         }
         double keepDistance = number("keepDistance", Math.min(ai.keepDistance(), sight), 0, sight);
+        String faction = id("faction", text("faction", "neutral"));
         return new MobTemplate(id, text("name", id), type, number("health", 20, 0.1, 1024),
                 number("speed", 1, 0.05, 5), number("damage", 4, 0, 2048), reach,
                 integer("attackTicks", ai.attackTicks(), 1, 72000), sight, leash,
                 integer("loseSightTicks", ai.loseSightTicks(), 0, 72000), number("threatDecay", ai.threatDecay(), 0, 1),
                 number("switchRatio", ai.switchRatio(), 1, 100), phases, drops,
-                id("faction", text("faction", "neutral")), keepDistance,
+                faction, keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash), integrations());
+                growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash), integrations(),
+                awareness(faction, sight, leash));
+    }
+
+    private Awareness awareness(String faction, double sight, double leash) {
+        if (!values.containsKey("awareness")) return Awareness.DEFAULT;
+        var row = child("awareness");
+        row.keys("players", "enemies", "fov", "hearing", "patrol", "pauseTicks");
+        var enemies = new ArrayList<String>();
+        if (row.values.containsKey("enemies")) {
+            if (!(row.values.get("enemies") instanceof List<?> ids) || ids.isEmpty() || ids.size() > 16)
+                throw row.bad("enemies", "expected 1 to 16 enemy factions");
+            for (Object raw : ids) {
+                String key = "enemies[" + enemies.size() + "]";
+                if (!(raw instanceof String enemy)) throw row.bad(key, "expected faction id");
+                row.id(key, enemy);
+                if (enemy.equals(faction)) throw row.bad(key, "cannot target own faction " + enemy);
+                if (enemies.contains(enemy)) throw row.bad(key, "duplicate faction " + enemy);
+                enemies.add(enemy);
+            }
+        }
+        var patrol = new ArrayList<Waypoint>();
+        if (row.values.containsKey("patrol")) {
+            for (var point : row.boundedRows("patrol", 16)) {
+                point.keys("x", "z");
+                double x = point.number("x", null, -128, 128);
+                double z = point.number("z", null, -128, 128);
+                if (Math.hypot(x, z) > leash) throw row.bad("patrol[" + patrol.size() + "]", "outside leash radius");
+                patrol.add(new Waypoint(x, z));
+            }
+        }
+        return new Awareness(!row.values.containsKey("players") || row.flag("players"), enemies,
+                row.number("fov", 360, 1, 360), row.number("hearing", 0, 0, sight),
+                patrol, row.integer("pauseTicks", 20, 0, 1200));
     }
 
     private Integrations integrations() {

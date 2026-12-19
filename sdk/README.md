@@ -56,6 +56,7 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | mobs | 至少一个模板。ID 由小写字母开头，允许小写字母、数字、点、下划线、连字符及一段可选命名空间，最长 96 个字符 |
 | entity | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED。移动模式须与实体匹配 |
 | reach、sight、leash | 近战距离 ≤ 视野 ≤ 归位半径，单位为格 |
+| awareness | 配置玩家选敌、敌对阵营、视野和相对巡逻路线，见[感知与巡逻](../docs/config.md#感知阵营选敌与巡逻) |
 | faction、assistRadius | 阵营使用 ID 格式，支援半径为 0 到 128 的整数 |
 | keepDistance、bossBar | 期望距离不超过视野，首领血条开关使用布尔值 |
 | ai | 可选 melee、ranged、caster 或 guard。省略时沿用父模板，根模板省略时使用基础行为 |

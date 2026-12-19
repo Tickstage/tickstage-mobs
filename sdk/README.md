@@ -262,3 +262,32 @@ const catalog = defineMobs({
 - `pity` 是 0 到 10000 的整数，默认 0，关闭保底。设为 2 时，若第一次符合资格但未获得该条奖励，下一次符合资格时必得。计数按玩家、表名和条目 ID 区分，获得后重置。
 
 运行 `node sdk/rewards.ts ./rewards-output` 生成示例。测试服上选取没有该表历史计数的两名玩家，让两人各贡献一半伤害并保持在范围内。连续击杀两只 prize 时，每人每次应得到 1 个绿宝石，第二次还会得到 1 个钻石。另测贡献低于 20% 的玩家，应当跳过其个人奖励。
+
+## 可选模型与动画
+
+在模板中设置 `model` 即可引用 ModelEngine 模型。未安装 ModelEngine 或找不到对应模型时，怪物使用原版实体外观。SDK 仅校验字段格式，模型文件和动画名称需与服务器资源匹配。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    guard: {
+      entity: "HUSK",
+      model: {
+        id: "ruins_guard",
+        yawOffset: 90,
+        animations: {
+          idle: "Idle", walk: "Walk", melee: "Attack.A",
+          cast: "Spell", hurt: "Hit", phaseChange: "Rage",
+        },
+      },
+    },
+  },
+});
+```
+
+- `model.id` 必填，长度为 1 到 96 个字符。首字符为小写英文字母、数字或下划线，后面还允许点和连字符。不能带命名空间冒号。
+- `model.yawOffset` 为可选的水平朝向修正角，单位为度，范围为 -180 到 180，支持小数。默认 0 保留原生朝向。若模型制作时的正面与实体方向相反，可设为 180。
+- `model.animations` 可省略，也可只填写需要的动作。允许的键为 `idle`、`walk`、`melee`、`cast`、`hurt` 和 `phaseChange`，分别对应待机、移动、近战、施法、受伤和阶段变化。值允许大小写英文字母、数字、下划线、点和连字符，长度 1 到 96。
+- 子模板重写 `model` 时整段替换，仍须填写模型 ID。

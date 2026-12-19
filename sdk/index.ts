@@ -72,6 +72,14 @@ export interface Movement {
   repathTicks?: number;
 }
 
+const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange"] as const;
+
+export interface Model {
+  id: string;
+  yawOffset?: number;
+  animations?: Readonly<Partial<Record<typeof animationKeys[number], string>>>;
+}
+
 const squadRoles = ["leader", "assault", "flank", "guard"] as const;
 
 export interface Squad {
@@ -97,6 +105,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  model?: Model;
   squad?: Squad;
   behavior?: Behavior;
   movement?: Movement;
@@ -304,6 +313,21 @@ function validateGrowth(growth: Growth | undefined, path: string) {
   range(growth.eliteDamage, path + ".eliteDamage", 1, 10);
 }
 
+function validateModel(model: Model | undefined, path: string) {
+  if (model === undefined) return;
+  mapping(model, path, ["id", "animations", "yawOffset"]);
+  text(model.id, path + ".id");
+  check(/^[a-z0-9_][a-z0-9_.-]{0,95}$/.test(model.id), path + ".id", "invalid model ID");
+  range(model.yawOffset, path + ".yawOffset", -180, 180);
+  if (model.animations === undefined) return;
+  mapping(model.animations, path + ".animations", animationKeys);
+  for (const [key, name] of Object.entries(model.animations)) {
+    const field = path + ".animations." + key;
+    text(name, field);
+    check(/^[a-zA-Z0-9_.-]{1,96}$/.test(name), field, "invalid animation name");
+  }
+}
+
 function validateSquad(squad: Squad | undefined, path: string) {
   if (squad === undefined) return;
   mapping(squad, path, ["id", "role", "radius", "ttlTicks"]);
@@ -345,11 +369,12 @@ function validateLootTables(tables: Catalog["lootTables"]) {
 function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model"]);
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
   validateGrowth(mob.growth, path + ".growth");
   validateSquad(mob.squad, path + ".squad");
+  validateModel(mob.model, path + ".model");
   check(mob.entity !== undefined && entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");
   range(mob.health, path + ".health", 0.1, 1024);

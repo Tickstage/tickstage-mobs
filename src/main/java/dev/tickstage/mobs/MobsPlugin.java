@@ -4,6 +4,7 @@ import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.ai.Summons;
 import dev.tickstage.mobs.reward.PityStore;
 import dev.tickstage.mobs.ai.SquadBoard;
+import dev.tickstage.mobs.model.ModelBridge;
 import static dev.tickstage.mobs.MobLifecycleEvent.Kind.*;
 import dev.tickstage.mobs.skill.SkillBridge;
 import java.io.*;
@@ -22,6 +23,7 @@ import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
+    private final ModelBridge models = new ModelBridge();
     private final SquadBoard board = new SquadBoard();
     private final Summons summons = new Summons();
     private final Queue<MobLifecycleEvent> events = new ArrayDeque<>();
@@ -122,6 +124,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private void detached(Actor actor, MobLifecycleEvent.Kind reason) {
         board.remove(actor.id());
+        actor.appearance.close();
         actor.hide();
         pendingCleanup.add(actor.id());
         notify(reason, actor);
@@ -159,7 +162,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 throw new IllegalArgumentException("Invalid spawn volume for " + mode);
             Bukkit.getMobGoals().removeAllGoals(mob);
             mob.setTarget(null);
-            var actor = new Actor(mob, spec, point, skills, traits, board);
+            var actor = new Actor(mob, spec, point, skills, traits, board, models);
+            actor.appearance.sample(tick);
             actor.nextStep = tick + actors.size() % 5;
             actors.put(actor.id(), actor);
             notify(SPAWN, actor);
@@ -241,6 +245,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                     continue;
                 }
                 if (!actors.containsKey(actor.id())) continue;
+                actor.appearance.sample(tick);
                 var now = actor.snapshot();
                 if (!old.state().equals(now.state())) {
                     if (now.state().equals("COMBAT")) notify(ENGAGE, actor);
@@ -287,7 +292,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Arrays.sort(sample);
         long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
         return "p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
-                + " awards=" + awarded + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
+                + " models=" + actors.values().stream().filter(a -> a.appearance.attached()).count() + " awards=" + awarded + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {
@@ -327,7 +332,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damaged(EntityDamageEvent event) {
         Actor actor = actors.get(event.getEntity().getUniqueId());
-        if (actor != null && event.getFinalDamage() > 0) actor.reaction.signal("damaged");
+        if (actor != null && event.getFinalDamage() > 0) {
+            actor.reaction.signal("damaged");
+            actor.appearance.cue("hurt");
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

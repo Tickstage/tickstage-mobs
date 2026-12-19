@@ -13,6 +13,7 @@ import java.util.*;
 
 final class Actor {
     final Mob mob;
+    final Appearance appearance;
     final Memory memory = new Memory();
     final MobTemplate spec;
     final MobsApi.Traits traits;
@@ -41,7 +42,7 @@ final class Actor {
     long nextStep;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models) {
         this.mob = mob;
         this.spec = spec;
         this.traits = traits;
@@ -55,6 +56,7 @@ final class Actor {
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(displayName, BarColor.RED, BarStyle.SOLID) : null;
         reaction = new Reaction(spec.behavior());
+        appearance = new Appearance(spec.model(), mob, models);
         brain = new Brain(spec.threatDecay());
     }
 
@@ -63,7 +65,7 @@ final class Actor {
                 .replace("{elite}", traits.elite() ? "★" : "");
     }
 
-    String describe() { return snapshot() + " " + traits; }
+    String describe() { return snapshot() + " " + traits + appearance.trace(); }
 
     UUID id() { return mob.getUniqueId(); }
     MobsApi.Snapshot snapshot() {
@@ -137,6 +139,7 @@ final class Actor {
             planner.released(pending, ticket.releaseTick(submitted, tick, status));
             lastRelease = pending.id();
             releases++;
+            appearance.cue("cast");
             reaction.signal("released");
             pending = null;
         }
@@ -155,6 +158,7 @@ final class Actor {
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), traits.maxHealth())) {
             memory.nextPhase();
+            appearance.cue("phaseChange");
             reaction.signal("phaseChange");
             skills.cancel(id());
             resetPlan();
@@ -305,6 +309,7 @@ final class Actor {
         if (last.action() == Brain.Action.MELEE && distance <= spec.reach() && tick >= nextAttack) {
             nextAttack = tick + spec.attackTicks();
             attacks++;
+            appearance.cue("melee");
             mob.swingMainHand();
             target.damage(traits.meleeDamage(), mob);
         } else if (last.action() == Brain.Action.CAST && selected != null

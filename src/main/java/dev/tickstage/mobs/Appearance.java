@@ -1,0 +1,78 @@
+package dev.tickstage.mobs;
+
+import dev.tickstage.mobs.config.ModelSpec;
+import dev.tickstage.mobs.model.ModelBridge;
+import org.bukkit.Location;
+import org.bukkit.entity.Mob;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+
+/** Optional visual observer. No animation callback owns damage or skill progress. */
+final class Appearance {
+    private final ModelSpec spec;
+    private final Mob mob;
+    private final ModelBridge bridge;
+    private ModelBridge.Session session;
+    private final Map<String,Integer> counts = new LinkedHashMap<>();
+    private Location last;
+    private String loop;
+    private String diagnostic = "pending";
+    private long retry;
+    private int attempts;
+    private boolean closed;
+    private boolean rotated;
+
+    Appearance(ModelSpec spec, Mob mob, ModelBridge bridge) {
+        this.spec = spec;
+        this.mob = mob;
+        this.bridge = bridge;
+    }
+
+    private void attach(long tick) {
+        if (closed || attempts >= 4 || tick < retry) return;
+        attempts++;
+        retry = tick + 100;
+        session = bridge.attach(mob, spec.id());
+        diagnostic = bridge.diagnostic();
+        if (session != null) last = mob.getLocation();
+    }
+
+    void sample(long tick) {
+        if (spec == null || closed) return;
+        if (session == null) attach(tick);
+        if (session == null) return;
+        Location at = mob.getLocation();
+        if (spec.yawOffset() != 0)
+            rotated = session.rotate(Location.normalizeYaw((float) (at.getYaw() + spec.yawOffset())));
+        boolean moving = at.getWorld() == last.getWorld() && at.distanceSquared(last) > .012;
+        last = at;
+        String event = moving ? "walk" : "idle";
+        String next = spec.animations().get(event);
+        if (Objects.equals(loop, next)) return;
+        if (loop != null) session.stop(loop);
+        loop = next;
+        if (next != null && session.play(next, true)) counts.merge(event, 1, Integer::sum);
+    }
+
+    void cue(String event) {
+        if (session == null || closed) return;
+        String name = spec.animations().get(event);
+        if (name != null && session.play(name, false)) counts.merge(event, 1, Integer::sum);
+    }
+
+    void close() {
+        if (closed) return;
+        closed = true;
+        if (session != null) session.close();
+        session = null;
+    }
+
+    boolean attached() { return session != null; }
+
+    String trace() {
+        if (spec == null) return "";
+        return " model=" + spec.id() + " attached=" + attached() + " rotated=" + rotated + " animations=" + counts
+                + " modelStatus=" + (session == null ? diagnostic : session.diagnostic());
+    }
+}

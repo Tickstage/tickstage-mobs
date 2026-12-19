@@ -2,7 +2,7 @@ name: TickstageMobs
 main: dev.tickstage.mobs.MobsPlugin
 version: 0.1.0-SNAPSHOT
 api-version: '1.21.11'
-softdepend: [TickstageSkill]
+softdepend: [TickstageSkill, ModelEngine]
 commands:
   tmobs:
     description: Manage Tickstage mobs

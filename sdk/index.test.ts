@@ -593,3 +593,48 @@ test("hover height is fly-only and final entity/mode checks follow template inhe
     child: { extends: "base", entity: "HUSK" },
   } }), /mobs.child.movement.mode:/);
 });
+
+test("optional models export all animation hooks and preserve model-specific naming rules", () => {
+  const yaml = mobsYaml({ mobs: {
+    base: { entity: "HUSK", model: { id: "0", animations: {
+      idle: "Idle", walk: "walk_2", melee: "attack.A", cast: "Cast-2", hurt: "3", phaseChange: "X".repeat(96),
+    } } },
+    child: { extends: "base" },
+    replacement: { extends: "base", model: { id: "_" + "a".repeat(95) } },
+    empty: { extends: "base", model: { id: "guard.v2-alt", animations: {} } },
+  } });
+  assert.equal(yaml.match(/"model":/g)?.length, 3);
+  assert.match(yaml, /"animations": \{\}/);
+  assert.match(yaml, /"melee": "attack\.A"/);
+  assert.match(yaml, /"phaseChange": "X{96}"/);
+});
+
+test("models reject malformed fields, unknown hooks and partial overrides missing the model ID", () => {
+  for (const model of [true, "guard", []]) rejectMob({ model }, "model");
+  rejectMob({ model: {} }, "model.id");
+  for (const id of ["", "Upper", ".guard", "-guard", "pack:guard", "bad/a", "a".repeat(97), 1])
+    rejectMob({ model: { id } }, "model.id");
+  rejectMob({ model: { id: "guard", name: "x" } }, "model.name");
+  rejectMob({ model: { id: "guard", animations: [] } }, "model.animations");
+  rejectMob({ model: { id: "guard", animations: { attack: "hit" } } }, "model.animations.attack");
+  for (const name of ["", "idle 1", "walk/a", "file:key", "x".repeat(97), false, 12, null])
+    rejectMob({ model: { id: "guard", animations: { idle: name } } }, "model.animations.idle");
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "HUSK", model: { id: "guard" } },
+    child: { extends: "base", model: { animations: { idle: "standing" } } },
+  } } as unknown as Catalog), /mobs.child.model.id:/);
+});
+
+test("model yaw offset preserves native orientation and accepts finite signed degrees", () => {
+  const yaml = mobsYaml({ mobs: {
+    native: { entity: "HUSK", model: { id: "guard" } },
+    zero: { extends: "native", model: { id: "guard", yawOffset: 0 } },
+    left: { extends: "native", model: { id: "guard", yawOffset: -180 } },
+    right: { extends: "native", model: { id: "guard", yawOffset: 180 } },
+    tilted: { extends: "native", model: { id: "guard", yawOffset: -12.5, animations: { idle: "Idle" } } },
+  } });
+  assert.deepEqual([...yaml.matchAll(/"yawOffset": (-?[\d.]+)/g)].map(match => Number(match[1])),
+    [0, -180, 180, -12.5]);
+  for (const yawOffset of [-180.1, 180.1, Infinity, NaN, "90", true, null])
+    rejectMob({ model: { id: "guard", yawOffset } }, "model.yawOffset");
+});

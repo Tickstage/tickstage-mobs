@@ -23,6 +23,7 @@ mobs:
 | extends | 省略 | 单个父模板 ID |
 | growth | 省略 | 生成时确定等级、精英状态、最大生命与近战伤害 |
 | entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED |
+| model | 省略 | ModelEngine 模型 ID 和动作映射 |
 | name | 模板 ID | 非空显示名，支持 `{level}` 和 `{elite}` |
 | health | 20 | 最大生命，0.1–1024 |
 | speed | 1 | 导航速度倍率，0.05–5 |
@@ -82,6 +83,31 @@ mobs:
 | eliteHealth、eliteDamage | 1 | 精英生命与近战伤害倍率，范围 1 至 10 |
 
 最终数值按 `(基础值 + (等级 - 1) × 每级增量) × 倍率` 计算。普通个体倍率为 1。生命上限为 1024，近战伤害上限为 2048。技能等级仍由阶段的技能配置决定。
+
+## 可选模型与动画
+
+模板可用 `model` 引用服务器已导入的 ModelEngine 模型。请将下例的模型 ID 和动画名替换为实际资源中的名称，并确保客户端已加载匹配的资源包。省略 `model`、未安装 ModelEngine 或找不到模型时，怪物使用原版外观。配置校验检查字段格式，模型是否存在需要在服务器上确认。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    model:
+      id: ruins_guard
+      yawOffset: 180  # 模型正面与实际前进方向相反时使用
+      animations:
+        idle: Idle
+        walk: Walk
+        melee: Attack
+        cast: Cast
+        hurt: Hit
+        phaseChange: Enrage
+```
+
+- `model.id` 必填，长度 1–96。首字符允许小写英文字母、数字、下划线，后续还可使用点与连字符。纯数字 ID 须用引号包围。
+- `model.yawOffset` 按度设置水平朝向偏移，允许 -180 至 180，支持小数。默认 0，保留 ModelEngine 原生朝向。非零时由 Mobs 控制模型的水平朝向。若模型已朝向正确，省略此项即可。
+- `model.animations` 可省略或仅配置部分动作。键只允许 `idle`（待机）、`walk`（移动）、`melee`（近战）、`cast`（施法）、`hurt`（受伤）、`phaseChange`（转阶段）。动画名由 1–96 个大小写英文字母、数字、下划线、点或连字符组成。
+- 子模板若填写 `model` 会整段覆盖父模板的模型及动作映射，需重新指定 `id`。
 
 ## 小队协作
 

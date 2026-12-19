@@ -158,7 +158,7 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id, Map<String, List<Reward>> lootTables) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad", "rewards");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad", "rewards", "model");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -194,7 +194,27 @@ record CatalogReader(String path, Map<?, ?> values) {
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad(), rewards(lootTables));
+                growth(), squad(), rewards(lootTables), model());
+    }
+
+    private ModelSpec model() {
+        if (!values.containsKey("model")) return null;
+        var row = child("model");
+        row.keys("id", "animations", "yawOffset");
+        String id = row.text("id", null);
+        if (!id.matches("[a-z0-9_][a-z0-9_.-]{0,95}")) throw row.bad("id", "invalid model id");
+        var animations = new LinkedHashMap<String, String>();
+        if (row.values.containsKey("animations")) {
+            var names = row.child("animations");
+            names.keys("idle", "walk", "melee", "cast", "hurt", "phaseChange");
+            for (Object key : names.values.keySet()) {
+                String action = key.toString();
+                String name = names.text(action, null);
+                if (!name.matches("[a-zA-Z0-9_.-]{1,96}")) throw names.bad(action, "invalid animation name");
+                animations.put(action, name);
+            }
+        }
+        return new ModelSpec(id, animations, row.number("yawOffset", 0, -180, 180));
     }
 
     private Squad squad() {

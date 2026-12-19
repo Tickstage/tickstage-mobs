@@ -697,3 +697,48 @@ test("rule conditions share behavior comparisons but actions only write scoped v
   rejectMob({ rules: [{ ...rule, actions: [{ op: "add", value: 0 }] }] }, "rules[0].actions[0].key");
   rejectMob({ rules: [{ ...rule, actions: [{ key: "combat.x", value: 0 }] }] }, "rules[0].actions[0].op");
 });
+
+test("boss settings support independent health and inclusive timing and multiplier bounds", () => {
+  const yaml = mobsYaml({ mobs: {
+    shared: { entity: "HUSK", boss: { pool: "demo:twins", shield: 1024, enrageTicks: 72000,
+      enrageDamage: 10, enrageSpeed: 3, wipeTicks: 72000 } },
+    sibling: { extends: "shared" },
+    solo: { extends: "shared", boss: { shield: 0, enrageTicks: 0, enrageDamage: 1, enrageSpeed: 1, wipeTicks: 5 } },
+    defaults: { extends: "shared", boss: {} },
+    partial: { entity: "HUSK", boss: { shield: 0.25, enrageDamage: 1.5, enrageSpeed: 1.2 } },
+  } });
+  assert.equal(yaml.match(/"pool":/g)?.length, 1);
+  assert.equal(yaml.match(/"boss":/g)?.length, 4);
+  assert.match(yaml, /"boss": \{\}/);
+  assert.match(yaml, /"shield": 0.25/);
+  assert.match(yaml, /"enrageTicks": 0/);
+});
+
+test("boss settings reject invalid groups, non-finite numbers and fractional tick counts", () => {
+  for (const boss of [null, false, "boss", []]) rejectMob({ boss }, "boss");
+  for (const [key, invalid] of Object.entries({
+    pool: ["", "team/A", "Boss", "a".repeat(97), true],
+    shield: [-1, 1024.01, NaN, "0"], enrageTicks: [-1, 72001, 1.1],
+    enrageDamage: [0.99, 10.01, Infinity], enrageSpeed: [0, 3.1, false],
+    wipeTicks: [4, 5.1, 72001, null], undeclared: [1],
+  })) for (const value of invalid) rejectMob({ boss: { [key]: value } }, "boss." + key);
+  rejectMob({ phases: [{ id: "first", boss: {} }] }, "phases[0].boss");
+});
+
+test("boss fixture exports a stationary twin with shared health and never overwrites", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-boss-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("boss.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"twin":\s+"entity": "HUSK"\s+"health": 100\s+"behavior":\s+"action": "wait"/);
+    assert.match(yaml, /"bossBar": true\s+"boss":\s+"pool": "twins"\s+"shield": 10/);
+    assert.match(yaml, /"enrageTicks": 30\s+"wipeTicks": 40/);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

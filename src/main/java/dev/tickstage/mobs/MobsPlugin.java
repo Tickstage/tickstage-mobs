@@ -30,6 +30,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final long[] recent = new long[400];
     private final Map<UUID,Actor> actors = new LinkedHashMap<>();
     private final Set<UUID> pendingCleanup = new LinkedHashSet<>();
+    private final Map<Encounter.Key, Encounter> fights = new LinkedHashMap<>();
     private final SpawnScheduler spawns = new SpawnScheduler();
     private MobCatalog catalog;
     private SpawnStore store;
@@ -123,6 +124,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     private void detached(Actor actor, MobLifecycleEvent.Kind reason) {
+        if (actor.encounterGroup != null) {
+            Encounter group = actor.encounterGroup;
+            group.leave(actor.id());
+            if (group.fight.members().isEmpty()) fights.remove(group.key, group);
+        }
         board.remove(actor.id());
         actor.appearance.close();
         actor.hide();
@@ -153,6 +159,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             entity.setCustomNameVisible(true);
             Objects.requireNonNull(entity.getAttribute(Attribute.MAX_HEALTH)).setBaseValue(traits.maxHealth());
             entity.setHealth(traits.maxHealth());
+            if (spec.boss() != null && spec.boss().shield() > 0) {
+                Objects.requireNonNull(entity.getAttribute(Attribute.MAX_ABSORPTION)).setBaseValue(spec.boss().shield());
+                entity.setAbsorptionAmount(spec.boss().shield());
+            }
             if (entity instanceof Zombie zombie) zombie.setAdult();
         });
         if (!mob.isValid()) throw new IllegalArgumentException("Spawn cancelled");
@@ -162,7 +172,17 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 throw new IllegalArgumentException("Invalid spawn volume for " + mode);
             Bukkit.getMobGoals().removeAllGoals(mob);
             mob.setTarget(null);
-            var actor = new Actor(mob, spec, point, skills, traits, board, models);
+            Encounter group = null;
+            if (spec.boss() != null) {
+                String pool = spec.boss().pool();
+                var key = new Encounter.Key(mob.getWorld().getUID(), pool.isEmpty() ? "/" + mob.getUniqueId() : pool);
+                group = fights.getOrDefault(key, new Encounter(key));
+            }
+            var actor = new Actor(mob, spec, point, skills, traits, board, models, group);
+            if (group != null) {
+                group.join(actor);
+                fights.put(group.key, group);
+            }
             actor.appearance.sample(tick);
             actor.nextStep = tick + actors.size() % 5;
             actors.put(actor.id(), actor);
@@ -228,6 +248,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         board.expire(tick);
         long start = System.nanoTime();
         flushCleanup();
+        for (Encounter group : List.copyOf(fights.values())) {
+            group.reconcile(tick, actors);
+            if (group.wiped(tick, actors)) resetGroup(group);
+        }
         for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
         if (!catalog.spawns().isEmpty() && actors.size() < LIMIT) {
             spawns.tick(tick, this::active,
@@ -304,7 +328,28 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         return true;
     }
 
+    private boolean resetGroup(Encounter group) {
+        var ids = group.fight.members();
+        for (UUID id : ids) if (!actors.containsKey(id) || !actors.get(id).home.isChunkLoaded()) return false;
+        group.reset();
+        boolean success = true;
+        for (UUID id : ids) {
+            Actor actor = actors.get(id);
+            if (actor == null) continue;
+            if (!resetOne(id)) {
+                remove(id);
+                success = false;
+            }
+        }
+        return success;
+    }
+
     @Override public boolean reset(UUID id) {
+        Actor actor = actors.get(id);
+        return actor != null && (actor.encounterGroup == null ? resetOne(id) : resetGroup(actor.encounterGroup));
+    }
+
+    private boolean resetOne(UUID id) {
         Actor actor = actors.get(id);
         if (actor == null || !actor.home.isChunkLoaded() || !actor.mob.teleport(actor.home)) return false;
         actor.reset();
@@ -332,6 +377,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damaged(EntityDamageEvent event) {
         Actor actor = actors.get(event.getEntity().getUniqueId());
+        if (actor != null && actor.encounterGroup != null && event.getDamage() > 0)
+            actor.encounterGroup.fight.engage(tick);
         if (actor != null && event.getFinalDamage() > 0) {
             actor.reaction.signal("damaged");
             actor.appearance.cue("hurt");
@@ -365,6 +412,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     public void death(EntityDeathEvent event) {
         Actor actor = actors.remove(event.getEntity().getUniqueId());
         if (actor == null) return;
+        if (actor.encounterGroup != null)
+            for (UUID peer : actor.encounterGroup.fight.members()) if (!peer.equals(actor.id())) remove(peer);
         actor.brain.die();
         detached(actor, DEATH);
         PersonalRewards rewards = actor.spec.rewards();

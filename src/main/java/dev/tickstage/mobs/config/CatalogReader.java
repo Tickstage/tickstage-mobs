@@ -158,7 +158,8 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id, Map<String, List<Reward>> lootTables) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad", "rewards", "model", "rules");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
+                "rewards", "model", "rules", "boss");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -194,7 +195,17 @@ record CatalogReader(String path, Map<?, ?> values) {
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad(), rewards(lootTables), model(), rules());
+                growth(), squad(), rewards(lootTables), model(), rules(), boss());
+    }
+
+    private BossSpec boss() {
+        if (!values.containsKey("boss")) return null;
+        var row = child("boss");
+        row.keys("pool", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks");
+        String pool = row.values.containsKey("pool") ? row.id("pool", row.text("pool", null)) : "";
+        return new BossSpec(pool, row.number("shield", 0, 0, 1024), row.integer("enrageTicks", 0, 0, 72000),
+                row.number("enrageDamage", 1.5, 1, 10), row.number("enrageSpeed", 1.2, 1, 3),
+                row.integer("wipeTicks", 100, 5, 72000));
     }
 
     private ModelSpec model() {

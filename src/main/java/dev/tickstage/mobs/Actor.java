@@ -21,7 +21,9 @@ final class Actor {
     final String spawner;
     final Brain brain;
     final Reaction reaction;
-    final dev.tickstage.mobs.reward.Contribution contribution = new dev.tickstage.mobs.reward.Contribution();
+    final dev.tickstage.mobs.reward.Contribution contribution;
+    final Encounter encounterGroup;
+    boolean enraged;
     final Location home;
     private final SkillBridge skills;
     private final SquadBoard board;
@@ -42,7 +44,9 @@ final class Actor {
     long nextStep;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group) {
+        encounterGroup = group;
+        contribution = group == null ? new dev.tickstage.mobs.reward.Contribution() : group.contribution;
         this.mob = mob;
         this.spec = spec;
         this.traits = traits;
@@ -65,7 +69,9 @@ final class Actor {
                 .replace("{elite}", traits.elite() ? "★" : "");
     }
 
-    String describe() { return snapshot() + " " + traits + appearance.trace(); }
+    String describe() { return snapshot() + " " + traits + appearance.trace() + (encounterGroup == null ? "" :
+                " pool=" + encounterGroup.key.group() + " shield=" + mob.getAbsorptionAmount()
+                        + " enraged=" + enraged + " members=" + encounterGroup.fight.members().size()); }
 
     UUID id() { return mob.getUniqueId(); }
     MobsApi.Snapshot snapshot() {
@@ -97,6 +103,7 @@ final class Actor {
 
     void reset() {
         contribution.clear();
+        enraged = false;
         brain.reset();
         last = null;
         stop();
@@ -116,6 +123,7 @@ final class Actor {
         nextAttack = nextCast = 0;
         lastSeen = null;
         mob.setHealth(traits.maxHealth());
+        if (spec.boss() != null) mob.setAbsorptionAmount(spec.boss().shield());
     }
 
     void hide() {
@@ -224,10 +232,11 @@ final class Actor {
             engagedAt = tick;
             if (state == Brain.State.COMBAT) {
                 encounter++;
+                if (encounterGroup != null) encounterGroup.fight.engage(tick);
                 reaction.signal("engage");
             }
             if (before == Brain.State.COMBAT) {
-                contribution.clear();
+                if (encounterGroup == null) contribution.clear();
                 memory.endCombat();
                 reaction.reset();
                 skills.clearOwned(id());
@@ -235,7 +244,7 @@ final class Actor {
                 hide();
             }
             if (state == Brain.State.RETURNING) returnSince = tick;
-            if (state == Brain.State.IDLE) restore();
+            if (state == Brain.State.IDLE && encounterGroup == null) restore();
         }
         if (last.target() != null && !Objects.equals(previousTarget, last.target())) reaction.signal("targetChange");
         boolean explicitWait = false;
@@ -253,14 +262,15 @@ final class Actor {
             }
             if (!evaluated) reaction.skip();
         } else reaction.skip();
-        double speed = spec.speed() * current.speedMultiplier();
+        enraged = encounterGroup != null && encounterGroup.fight.enraged(tick, spec.boss().enrageTicks());
+        double speed = spec.speed() * current.speedMultiplier() * (enraged ? spec.boss().enrageSpeed() : 1);
         if (state == Brain.State.RETURNING) {
             if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
             navigation.toward("HOME", home, spec.speed(), tick);
             return true;
         }
         if (bar != null && state == Brain.State.COMBAT) {
-            bar.setTitle(displayName + " · " + current.id());
+            bar.setTitle(displayName + " · " + current.id() + (enraged ? " · 狂暴" : ""));
             bar.setProgress(Math.clamp(mob.getHealth() / traits.maxHealth(), 0, 1));
             Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
@@ -320,7 +330,7 @@ final class Actor {
             attacks++;
             appearance.cue("melee");
             mob.swingMainHand();
-            target.damage(traits.meleeDamage(), mob);
+            target.damage(traits.meleeDamage() * (enraged ? spec.boss().enrageDamage() : 1), mob);
         } else if (last.action() == Brain.Action.CAST && selected != null
                 && distance >= selected.minRange() && distance <= selected.range()) {
             submitted = tick;

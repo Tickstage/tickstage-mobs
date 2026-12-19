@@ -3,7 +3,7 @@ const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON",
 const aiPresets = ["melee", "ranged", "caster", "guard"] as const;
 export type AiPreset = typeof aiPresets[number];
 const movementModes = ["ground", "fly", "swim"] as const;
-const targets = ["enemy", "point", "self"] as const;
+const targets = ["enemy", "point", "self", "aim"] as const;
 
 const weightKeys = ["melee", "cast", "approach", "retreat", "wait"] as const;
 export type Weights = Readonly<Partial<Record<typeof weightKeys[number], number>>>;

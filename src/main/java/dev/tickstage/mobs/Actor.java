@@ -44,7 +44,8 @@ final class Actor {
     private SkillBridge.Ticket ticket;
     private SkillRule selected, pending;
     private long submitted, pausedReturn = -1;
-    private boolean legacyCast;
+    private long generation;
+    private final List<SkillBridge.Ticket> residual = new ArrayList<>();
     long releases;
     private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
@@ -87,9 +88,9 @@ final class Actor {
         if (control.active("stun", now) || control.active("root", now)) stop();
         if (control.active("stun", now) || control.active("silence", now)) {
             pollCast(now);
-            if (legacyCast || (ticket != null && pending != null)) {
-                skills.cancel(id());
-                legacyCast = false;
+            if (ticket != null && pending != null) {
+                generation++;
+                skills.interrupt(id());
             }
         }
         cadence.wake(now);
@@ -184,7 +185,6 @@ final class Actor {
         brain.reset();
         last = null;
         stop();
-        skills.clearOwned(id());
         restore();
     }
 
@@ -212,9 +212,26 @@ final class Actor {
         navigation.stop();
     }
 
+    void revoke() {
+        generation++;
+        if (ticket != null) skills.clearCast(ticket);
+        for (var prior : residual) skills.clearCast(prior);
+        residual.clear();
+        ticket = null;
+        pending = null;
+    }
+
+    private boolean allowed(long epoch) {
+        if (epoch != generation || !mob.isValid() || mob.isDead() || brain.state() != Brain.State.COMBAT
+                || mob.getWorld() != home.getWorld() || mob.getLocation().distanceSquared(home) > spec.leash() * spec.leash())
+            return false;
+        int next = phases.index() + 1;
+        return next >= spec.phases().size() || mob.getHealth() > spec.phases().get(next).threshold() * traits.maxHealth();
+    }
+
     private void resetPlan() {
         control.interrupt();
-        legacyCast = false;
+        revoke();
         planner.reset();
         ticket = null;
         selected = pending = null;
@@ -243,6 +260,7 @@ final class Actor {
         castResult = status.phase();
         if (status.finished()) {
             castResult += "/" + status.result();
+            if (!status.drained()) residual.add(ticket);
             ticket = null;
             pending = null;
         }
@@ -291,10 +309,13 @@ final class Actor {
             memory.nextPhase();
             appearance.cue("phaseChange");
             reaction.signal("phaseChange");
-            skills.cancel(id());
             resetPlan();
         }
         pollCast(tick);
+        residual.removeIf(prior -> {
+            var status = skills.status(prior);
+            return status == null || status.drained();
+        });
         boolean stunned = control.active("stun", tick);
         boolean rooted = control.active("root", tick);
         boolean busy = stunned || control.pending() != null || control.recovering(tick);
@@ -361,7 +382,6 @@ final class Actor {
                 if (encounterGroup == null) contribution.clear();
                 memory.endCombat();
                 reaction.reset();
-                skills.clearOwned(id());
                 resetPlan();
                 hide();
             }
@@ -504,14 +524,38 @@ final class Actor {
             nextCast = tick + 10;
             planner.attempted(selected);
             lastAttempt = selected.id();
+            String issue = skills.problem(selected);
+            if (issue != null) {
+                castResult = issue;
+                return true;
+            }
+            Location point = null;
+            if (selected.target().equals("point")) {
+                point = GroundTarget.project(mob.getEyeLocation(), target.getLocation(), selected.range());
+                if (point == null || at.distance(point) > selected.range()) {
+                    castResult = "INVALID_GROUND";
+                    return true;
+                }
+            }
+            if (selected.target().equals("aim")) {
+                var direction = target.getEyeLocation().toVector().subtract(mob.getEyeLocation().toVector());
+                direction.setY(0);
+                if (direction.lengthSquared() < 1e-8) return true;
+                mob.setRotation(at.clone().setDirection(direction).getYaw(), 0);
+            }
+            long epoch = generation;
+            java.util.function.BooleanSupplier permit = () -> allowed(epoch);
             casts++;
             var admission = switch (selected.target()) {
-                case "point" -> skills.castAtTracked(id(), target.getLocation(), selected.id(), selected.level());
-                case "self" -> skills.castTracked(id(), null, selected.id(), selected.level());
-                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level());
+                case "point" -> skills.castAtTracked(id(), point, selected.id(), selected.level(), permit);
+                case "self", "aim" -> skills.castTracked(id(), null, selected.id(), selected.level(), permit);
+                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level(), permit);
             };
             ticket = admission.ticket();
-            if ("ACCEPTED".equals(admission.result())) legacyCast = ticket == null;
+            if (!allowed(epoch)) {
+                revoke();
+                return true;
+            }
             castResult = admission.result();
             pending = ticket == null ? null : selected;
             pollCast(tick);

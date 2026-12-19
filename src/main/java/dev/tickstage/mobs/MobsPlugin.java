@@ -85,6 +85,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             if (error != null) unavailable.add(spec.id() + "/" + error);
         }
         if (apply) {
+            if (catalog != null) for (var actor : List.copyOf(actors.values())) {
+                var replacement = next.mobs().get(actor.spec.id());
+                if (!Objects.equals(replacement, catalog.mobs().get(actor.spec.id())) || missing(actor.spec) != null)
+                    actor.revoke();
+            }
             catalog = next;
             spawns.reload(next.spawns());
             if (!unavailable.isEmpty()) getLogger().warning("Dependencies unavailable for " + unavailable);
@@ -95,9 +100,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private String missing(MobTemplate spec) {
         for (Phase phase : spec.phases()) {
             for (SkillRule rule : phase.skills()) {
-                if (skills.maxLevel(rule.id()) < rule.level()) return rule.id();
-                if ((!rule.after().isEmpty() || rule.intervalTicks() > 0) && !skills.trackingAvailable())
-                    return rule.id() + " (requires tracked casts)";
+                String problem = skills.problem(rule);
+                if (problem != null) return phase.id() + "/" + rule.id() + " (" + problem + ")";
             }
         }
         return hooks.missing(spec);
@@ -138,6 +142,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             group.leave(actor.id());
             if (group.fight.members().isEmpty()) fights.remove(group.key, group);
         }
+        actor.revoke();
         captures.finish(actor, tick);
         if (actor.spawner != null) population.computeIfPresent(actor.spawner, (key, n) -> n == 1 ? null : n - 1);
         board.remove(actor.id());

@@ -520,8 +520,8 @@ record CatalogReader(String path, Map<?, ?> values) {
 
     private String target() {
         String target = text("target", "enemy");
-        if (!Set.of("enemy", "point", "self").contains(target))
-            throw bad("target", "expected enemy, point or self");
+        if (!Set.of("enemy", "point", "self", "aim").contains(target))
+            throw bad("target", "expected enemy, point, self or aim");
         return target;
     }
 

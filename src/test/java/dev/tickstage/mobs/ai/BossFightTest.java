@@ -109,4 +109,26 @@ class BossFightTest {
         assertEquals(1, other.fraction());
         assertEquals(Set.of(B), other.members());
     }
+
+    @Test void guardBelongsToAnEncounterPhaseEvenWhenMembersReengage() {
+        pool.join(A);
+        pool.join(B);
+        assertFalse(pool.claimGuard("sunder"));
+        pool.damage(0, 80, 160);
+        assertTrue(pool.claimGuard("sunder"));
+        assertFalse(pool.shouldReset(1, false, 60));
+        assertFalse(pool.shouldReset(59, true, 60));
+        pool.engage(60);
+        assertFalse(pool.claimGuard("sunder"));
+        assertEquals(.5, pool.fraction());
+        pool.leave(A);
+        assertFalse(pool.claimGuard("sunder"));
+        assertTrue(pool.claimGuard("final"));
+        assertFalse(pool.shouldReset(61, false, 60));
+        assertTrue(pool.shouldReset(121, false, 60));
+        pool.reset();
+        assertEquals(1, pool.fraction());
+        pool.engage(122);
+        assertTrue(pool.claimGuard("sunder"));
+    }
 }

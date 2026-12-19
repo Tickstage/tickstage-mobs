@@ -43,7 +43,7 @@ class SkillBridgeTest {
     }
 
     private static final class Service implements Tracking {
-        private final Handle handle = new Handle(11);
+        private Handle handle = new Handle(11);
         private State state;
         private Handle cleared;
         private Runnable duringSubmit;
@@ -266,5 +266,41 @@ class SkillBridgeTest {
         allowed.add(target);
         live.set(false);
         assertFalse(service.recipients.test(target));
+    }
+
+    @Test void staleHandleDoesNotInterruptTheNextCastOnTheSameProvider() {
+        service = new Service();
+        var bridge = bridge(Tracking.class);
+        var first = bridge.castTracked(caster, null, "known", 1, () -> true, id -> true);
+        service.handle = new Handle(12);
+        var second = bridge.castTracked(caster, null, "known", 1, () -> true, id -> true);
+        assertFalse(bridge.interruptCast(first.ticket()));
+        assertFalse(service.cancelled);
+        assertTrue(bridge.interruptCast(second.ticket()));
+        assertTrue(service.cancelled);
+    }
+
+    @Test void serviceLossRevokesBothPermitsAndRebindsAfterError() {
+        service = new Service();
+        var bridge = bridge(Tracking.class);
+        var old = service;
+        var before = bridge.castTracked(caster, null, "known", 1, () -> true, id -> true);
+        assertTrue(old.permit.getAsBoolean());
+        service = null;
+        assertFalse(old.permit.getAsBoolean());
+        assertFalse(old.recipients.test(target));
+        assertNull(bridge.status(before.ticket()));
+        assertFalse(bridge.available());
+        service = new Service();
+        service.fail = true;
+        assertEquals("ERROR", bridge.castTracked(caster, target, "known", 1, () -> true, id -> true).result());
+        assertEquals(1, service.calls);
+        service = new Service();
+        assertNull(bridge.problem(rule("known", "aim", 1, 7)));
+        assertFalse(old.recipients.test(target));
+        assertFalse(bridge.interruptCast(before.ticket()));
+        assertEquals("ACCEPTED", bridge.castTracked(caster, target, "known", 1, () -> true, id -> true).result());
+        assertEquals(1, service.calls);
+        assertFalse(service.cancelled);
     }
 }

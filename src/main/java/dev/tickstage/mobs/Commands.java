@@ -1,5 +1,6 @@
 package dev.tickstage.mobs;
 
+import dev.tickstage.mobs.config.MobCatalog;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.command.*;
@@ -11,6 +12,13 @@ final class Commands implements TabExecutor {
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
+
+    static String catalogReport(boolean applied, MobCatalog catalog, List<String> unavailable) {
+        String status = applied ? "reload OK" : "validate OK";
+        if (!unavailable.isEmpty()) status = applied ? "reload APPLIED WITH WARNINGS" : "validate FAILED";
+        return status + " templates=" + catalog.mobs().size() + " spawns=" + catalog.spawns().size()
+                + " natural=" + catalog.natural().size() + " unavailable=" + unavailable;
+    }
 
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         String op = args.length == 0 ? "list" : args[0].toLowerCase(Locale.ROOT);
@@ -24,7 +32,7 @@ final class Commands implements TabExecutor {
                     sender.sendMessage("templates=" + plugin.templates() + " " + plugin.performance());
                     plugin.live().forEach(actor -> sender.sendMessage(actor.describe()));
                 }
-                case "validate", "reload" -> sender.sendMessage(op + " OK " + plugin.load(op.equals("reload")));
+                case "validate", "reload" -> sender.sendMessage(plugin.load(op.equals("reload")));
                 case "export" -> sender.sendMessage(plugin.exportCatalog());
                 case "record", "stoprecord" -> {
                     if (args.length != 2) throw new IllegalArgumentException("/tmobs " + op + " <uuid>");

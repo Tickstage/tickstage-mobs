@@ -98,7 +98,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             spawns.reload(next.spawns());
             if (!unavailable.isEmpty()) getLogger().warning("Dependencies unavailable for " + unavailable);
         }
-        return "templates=" + next.mobs().size() + " spawns=" + next.spawns().size() + " natural=" + next.natural().size() + " unavailable=" + unavailable;
+        return Commands.catalogReport(apply, next, unavailable);
     }
 
     private String missing(MobTemplate spec) {

@@ -169,8 +169,23 @@ record CatalogReader(String path, Map<?, ?> values) {
         return new Drop(item, integer("amount", 1, 1, 64), number("chance", 1, 0, 1));
     }
 
+    /** Apply after inheritance so a parent's implicit defaults never mask a child's preset. */
+    private record Preset(double keepDistance, int attackTicks, int loseSightTicks, double threatDecay,
+                          double switchRatio, Weights weights) {}
+
+    private Preset preset() {
+        if (!values.containsKey("ai")) return new Preset(0, 20, 60, 0.05, 1.25, Weights.DEFAULT);
+        return switch (text("ai", null)) {
+            case "melee" -> new Preset(0, 16, 60, 0.05, 1.25, new Weights(1.4, 1, 1.2, 1, 1));
+            case "ranged" -> new Preset(6, 20, 60, 0.05, 1.25, new Weights(1, 1.2, 1, 1.5, 1));
+            case "caster" -> new Preset(4, 20, 80, 0.05, 1.25, new Weights(1, 1.6, 1, 1.2, 1));
+            case "guard" -> new Preset(0, 20, 100, 0.02, 1.6, new Weights(1.2, 1, 1, 1, 1));
+            default -> throw bad("ai", "expected melee, ranged, caster or guard");
+        };
+    }
+
     private MobTemplate mob(String id, Map<String, List<Reward>> lootTables) {
-        keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
+        keys("name", "entity", "ai", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
                 "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
                 "rewards", "model", "rules", "boss", "cadence", "integrations");
@@ -179,7 +194,8 @@ record CatalogReader(String path, Map<?, ?> values) {
         double reach = number("reach", 2.5, 0.1, 16);
         double sight = number("sight", 18, reach, 128);
         double leash = number("leash", Math.max(32, sight), sight, 256);
-        Weights baseWeights = weights(Weights.DEFAULT);
+        Preset ai = preset();
+        Weights baseWeights = weights(ai.weights());
         var phases = new ArrayList<Phase>();
         var ids = new HashSet<String>();
         if (!values.containsKey("phases")) {
@@ -201,12 +217,12 @@ record CatalogReader(String path, Map<?, ?> values) {
             row.keys("material", "amount", "chance");
             drops.add(row.drop());
         }
-        double keepDistance = number("keepDistance", 0, 0, sight);
+        double keepDistance = number("keepDistance", Math.min(ai.keepDistance(), sight), 0, sight);
         return new MobTemplate(id, text("name", id), type, number("health", 20, 0.1, 1024),
                 number("speed", 1, 0.05, 5), number("damage", 4, 0, 2048), reach,
-                integer("attackTicks", 20, 1, 72000), sight, leash,
-                integer("loseSightTicks", 60, 0, 72000), number("threatDecay", 0.05, 0, 1),
-                number("switchRatio", 1.25, 1, 100), phases, drops,
+                integer("attackTicks", ai.attackTicks(), 1, 72000), sight, leash,
+                integer("loseSightTicks", ai.loseSightTicks(), 0, 72000), number("threatDecay", ai.threatDecay(), 0, 1),
+                number("switchRatio", ai.switchRatio(), 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,

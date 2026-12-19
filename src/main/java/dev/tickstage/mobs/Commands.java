@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 final class Commands implements TabExecutor {
     private static final List<String> READ = List.of("list", "inspect", "trace", "performance", "validate");
-    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export", "tune");
+    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export", "tune", "clearnear");
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
@@ -41,15 +41,38 @@ final class Commands implements TabExecutor {
                 }
                 case "spawn" -> {
                     Location at;
-                    if (args.length == 2 && sender instanceof Player p) at = p.getLocation();
-                    else if (args.length == 6) at = new Location(Bukkit.getWorld(args[2]),
+                    if ((args.length == 2 || args.length == 3) && sender instanceof Player p) at = p.getLocation();
+                    else if (args.length == 6 || args.length == 7) at = new Location(Bukkit.getWorld(args[2]),
                             Double.parseDouble(args[3]), Double.parseDouble(args[4]), Double.parseDouble(args[5]));
-                    else throw new IllegalArgumentException("/tmobs spawn <template> [world x y z]");
-                    sender.sendMessage("spawned=" + plugin.spawn(args[1], at));
+                    else throw new IllegalArgumentException("/tmobs spawn <template> [world x y z] [count]");
+                    int count = args.length == 3 || args.length == 7 ? Integer.parseInt(args[args.length - 1]) : 1;
+                    if (count < 1 || count > 16) throw new IllegalArgumentException("Count must be 1-16");
+                    for (int i = 0; i < count; i++) {
+                        var spot = at.clone().add(i % 4 * 1.5, 0, i / 4 * 1.5);
+                        sender.sendMessage("spawned=" + plugin.spawn(args[1], spot));
+                    }
+                }
+                case "clearnear" -> {
+                    if (!(sender instanceof Player player) || args.length != 3)
+                        throw new IllegalArgumentException("/tmobs clearnear <template> <radius 1-32>");
+                    int radius = Integer.parseInt(args[2]);
+                    if (radius < 1 || radius > 32) throw new IllegalArgumentException("Radius must be 1-32");
+                    var at = player.getLocation();
+                    int count = 0;
+                    for (var actor : plugin.live())
+                        if (actor.spec.id().equals(args[1]) && actor.mob.getWorld() == at.getWorld()
+                                && actor.mob.getLocation().distanceSquared(at) <= radius * radius
+                                && plugin.remove(actor.id())) count++;
+                    sender.sendMessage("removed=" + count);
                 }
                 case "inspect", "trace", "remove", "reset" -> {
-                    if (args.length != 2) throw new IllegalArgumentException("/tmobs " + op + " <uuid>");
-                    UUID id = UUID.fromString(args[1]);
+                    UUID id;
+                    if (args.length == 1 && sender instanceof Player player && READ.contains(op)) {
+                        var target = player.getTargetEntity(32);
+                        if (target == null) throw new IllegalArgumentException("Look at a managed mob within 32 blocks");
+                        id = target.getUniqueId();
+                    } else if (args.length == 2) id = UUID.fromString(args[1]);
+                    else throw new IllegalArgumentException("/tmobs " + op + " <uuid>");
                     Actor actor = plugin.live().stream().filter(a -> a.id().equals(id)).findFirst()
                             .orElseThrow(() -> new IllegalArgumentException("Unknown instance"));
                     sender.sendMessage(switch (op) {
@@ -73,7 +96,7 @@ final class Commands implements TabExecutor {
             choices.addAll(READ);
             if (sender.hasPermission("tickstage.mobs.manage")) choices.addAll(WRITE);
         } else if (args.length == 2) {
-            if (args[0].equals("spawn")) choices.addAll(plugin.templates());
+            if (args[0].equals("spawn") || args[0].equals("clearnear")) choices.addAll(plugin.templates());
             else plugin.live().forEach(actor -> choices.add(actor.id().toString()));
         }
         if (args.length == 3 && args[0].equals("tune") && sender.hasPermission("tickstage.mobs.manage"))

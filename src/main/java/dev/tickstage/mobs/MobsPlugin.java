@@ -77,7 +77,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     String load(boolean apply) throws Exception {
-        var next = MobCatalog.load(new File(getDataFolder(), "mobs.yml"));
+        var next = CatalogFiles.load(new File(getDataFolder(), "mobs.yml"));
         next.validateItems();
         List<String> unavailable = new ArrayList<>();
         for (var spec : next.mobs().values()) {
@@ -362,13 +362,12 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     String exportCatalog() throws Exception {
         var path = getDataFolder().toPath();
-        var source = java.nio.file.Files.readString(path.resolve("mobs.yml"));
-        var yaml = new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
-                new org.yaml.snakeyaml.LoaderOptions()));
-        MobCatalog.parse(source).validateItems();
+        File main = path.resolve("mobs.yml").toFile();
+        var merged = CatalogFiles.export(main);
+        MobCatalog.parse(new org.yaml.snakeyaml.Yaml().dump(merged)).validateItems();
         var out = java.nio.file.Files.createTempFile(path, "catalog-", ".json");
         java.nio.file.Files.writeString(out, new com.google.gson.GsonBuilder().setPrettyPrinting().create()
-                .toJson((Object)yaml.load(source)));
+                .toJson(merged));
         return "Exported " + out.getFileName();
     }
 

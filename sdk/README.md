@@ -58,7 +58,8 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | reach、sight、leash | 近战距离 ≤ 视野 ≤ 归位半径，单位为格 |
 | faction、assistRadius | 阵营使用 ID 格式，支援半径为 0 到 128 的整数 |
 | keepDistance、bossBar | 期望距离不超过视野，首领血条开关使用布尔值 |
-| weights | 模板及阶段可配置 melee、cast、approach、retreat、wait，分别对应近战、施法、接近、后撤、等待。倍率为 0 到 10 的有限数，默认 1，0 禁用该候选。所有动作都不可用时仍会等待 |
+| ai | 可选 melee、ranged、caster 或 guard。省略时沿用父模板，根模板省略时使用基础行为 |
+| weights | 模板及阶段可配置 melee、cast、approach、retreat、wait，分别对应近战、施法、接近、后撤、等待。倍率为 0 到 10 的有限数，未使用预设时默认 1，0 禁用该候选。所有动作都不可用时仍会等待 |
 | phases | 首段 threshold 为 1，之后严格递减且大于 0。每段 id 唯一 |
 | skill、skillLevel、skillRange、target | 后三项需要同阶段提供已注册的 skill。目标为 enemy、point 或 self，须与 Skill 定义一致。距离不超过视野且至多 64 格 |
 | drops | material 使用 Paper Material 名称，amount 为 1 到 64 的整数，chance 为 0 到 1 的概率 |
@@ -68,6 +69,31 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 阶段按字段继承模板倍率。上例进入 pressure 后近战倍率为 2，接近倍率仍为 1.2。SDK 仅导出显式配置的字段，继承由服务端解析。倍率不改变射程和冷却等条件。
 
 Node.js 直接运行会擦除类型标记，不会替你做静态类型检查。SDK 运行时验证字段、范围和引用。具体物品是否存在、堆叠上限、世界与技能服务是否可用，仍以 Paper 的实际校验或运行结果为准。
+
+## AI 预设
+
+模板继承先合并显式字段，再应用预设默认值。切换预设不会改写手动配置的参数。省略 `ai` 时 SDK 不会向 YAML 添加该字段。Studio 的“AI 预设”选择“不指定”或“继承模板”也会省略此字段。
+
+| 预设 | 默认行为 |
+|---|---|
+| melee 近战 | 偏好接近和近战，攻击间隔 16 tick |
+| ranged 远程 | 偏好后撤和施法，保持距离 6 格 |
+| caster 施法 | 偏好施法，保持距离 4 格，失去视线后记忆 80 tick |
+| guard 守卫 | 仇恨每秒衰减 2%，换目标倍率 1.6，失去视线后记忆 100 tick |
+
+远程和施法预设的默认保持距离不超过视野。若配置了绕行，`movement.strafeRadius` 必须为 0 或至少达到 2 格及生效的保持距离。预设本身不添加技能，需施法时仍要配置阶段技能。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    archer: { entity: "HUSK", ai: "ranged", phases: [{ id: "opening", skill: "ember_bolt" }] },
+    close: { extends: "archer", keepDistance: 0, weights: { retreat: 0 } },
+    mage: { extends: "archer", ai: "caster" },
+  },
+});
+```
 
 ## 阶段技能池
 

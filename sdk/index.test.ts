@@ -969,3 +969,38 @@ test("personal rewards accept positive money and bounded namespaced item counts"
     assert.throws(() => validate({ table: "box", customItem: "custom:token", [field]: value }), (error: unknown) =>
       error instanceof TypeError && error.message.startsWith("mobs.child.rewards." + field + ":"));
 });
+
+test("AI presets export only explicit fields and preserve zero-valued overrides", () => {
+  const source = defineMobs({ mobs: {
+    legacy: { entity: "HUSK" },
+    fighter: { extends: "legacy", ai: "melee" },
+    archer: { extends: "legacy", ai: "ranged", keepDistance: 0, weights: { melee: 0 },
+      movement: { strafeRadius: 2 } },
+    mage: { extends: "legacy", ai: "caster" },
+    sentry: { extends: "legacy", ai: "guard" },
+    variant: { extends: "archer", health: 40 },
+  } });
+  const yaml = mobsYaml(source);
+  assert.deepEqual([...yaml.matchAll(/"ai": "([a-z]+)"/g)].map(m => m[1]), ["melee", "ranged", "caster", "guard"]);
+  assert.equal(yaml.match(/"keepDistance":/g)?.length, 1);
+  assert.match(yaml, /"keepDistance": 0/);
+  assert.match(yaml, /"melee": 0/);
+  assert.equal(Object.hasOwn(source.mobs.variant, "ai"), false);
+  assert.doesNotMatch(mobsYaml({ mobs: { legacy: source.mobs.legacy } }), /"ai":/);
+});
+
+test("AI preset validation checks inherited and sight-clamped movement defaults", () => {
+  for (const ai of ["", "RANGED", "archer", true, null, 2, {}]) rejectMob({ ai }, "ai");
+  rejectMob({ phases: [{ id: "first", ai: "guard" }] }, "phases[0].ai");
+  rejectMob({ ai: "ranged", movement: { strafeRadius: 5.9 } }, "movement.strafeRadius");
+  rejectMob({ ai: "caster", movement: { strafeRadius: 3.9 } }, "movement.strafeRadius");
+  defineMobs({ mobs: {
+    archer: { entity: "HUSK", ai: "ranged", sight: 3, movement: { strafeRadius: 3 } },
+    mage: { entity: "HUSK", ai: "caster", movement: { strafeRadius: 4 } },
+    child: { extends: "mage", ai: "ranged", keepDistance: 3 },
+  } });
+  assert.throws(() => defineMobs({ mobs: {
+    mage: { entity: "HUSK", ai: "caster", movement: { strafeRadius: 4 } },
+    child: { extends: "mage", ai: "ranged" },
+  } }), /mobs.child.movement.strafeRadius:/);
+});

@@ -1,5 +1,7 @@
 const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON",
   "BLAZE", "GUARDIAN", "DROWNED"] as const;
+const aiPresets = ["melee", "ranged", "caster", "guard"] as const;
+export type AiPreset = typeof aiPresets[number];
 const movementModes = ["ground", "fly", "swim"] as const;
 const targets = ["enemy", "point", "self"] as const;
 
@@ -162,6 +164,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  ai?: AiPreset;
   integrations?: Integrations;
   cadence?: Cadence;
   model?: Model;
@@ -508,7 +511,8 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
     "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence",
-    "integrations"]);
+    "integrations", "ai"]);
+  if (mob.ai !== undefined) check(aiPresets.includes(mob.ai), path + ".ai", "unknown AI preset");
   if (mob.integrations !== undefined) {
     const p = path + ".integrations";
     mapping(mob.integrations, p, ["region", "attributes"]);
@@ -539,7 +543,9 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   if (mob.faction !== undefined) id(mob.faction, path + ".faction");
   range(mob.assistRadius, path + ".assistRadius", 0, 128, true);
   range(mob.keepDistance, path + ".keepDistance", 0, sight);
-  validateMovement(mob.movement ?? {}, path + ".movement", mob.entity, sight, mob.keepDistance ?? 0);
+  const presetDistance = mob.ai === "ranged" ? 6 : mob.ai === "caster" ? 4 : 0;
+  validateMovement(mob.movement ?? {}, path + ".movement", mob.entity, sight,
+    mob.keepDistance ?? Math.min(sight, presetDistance));
   if (mob.bossBar !== undefined) check(typeof mob.bossBar === "boolean", path + ".bossBar", "expected boolean");
 
   const phases = list(mob.phases, path + ".phases");

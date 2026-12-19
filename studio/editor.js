@@ -397,6 +397,28 @@ function mountEditor(root) {
       ["health", "生命", 20], ["speed", "速度倍率", 1], ["damage", "伤害", 4],
       ["sight", "警戒距离", 18], ["reach", "近战距离", 2.5],
     ]) bind(base, mob, key, label, "number", mob.extends ? "继承" : "默认 " + hint);
+    const presetHint = el("p", "hint");
+    function describePreset() {
+      const summary = {
+        melee: "优先接近和近战，攻击间隔默认 16 刻。",
+        ranged: "倾向后撤和施法，默认保持 6 格距离。",
+        caster: "优先施法，默认保持 4 格距离。",
+        guard: "仇恨衰减较慢，更少切换目标。",
+      };
+      presetHint.textContent = (summary[mob.ai] ?? (mob.extends ? "沿用父模板的预设。" : "使用基础行为。"))
+        + "手动填写的参数优先。";
+    }
+    field(base, "AI 预设", "ai", mob.ai, {
+      "": mob.extends ? "继承模板" : "不指定",
+      melee: "近战", ranged: "远程", caster: "施法", guard: "守卫",
+    }, value => {
+      if (value) mob.ai = value;
+      else delete mob.ai;
+      describePreset();
+    });
+    bind(base, mob, "keepDistance", "保持距离", "number", mob.extends ? "继承或使用预设" : "使用默认值");
+    describePreset();
+    form.append(presetHint);
     if (mob.extends) form.append(el("p", "hint", "继承自 " + mob.extends + "，嵌套字段整段覆盖。"));
 
     const boss = section("boss", "首领参数", mob.boss ? "已配置" : "可选");
@@ -424,7 +446,7 @@ function mountEditor(root) {
           mob.weights ??= {};
           mob.weights[key] = value;
         } else if (mob.weights) delete mob.weights[key];
-      }, "默认 1");
+      }, "使用默认值");
     }
     behaviorEditor(mob);
     const rules = section("rules", "事件规则", String(mob.rules?.length ?? 0) + " 条");

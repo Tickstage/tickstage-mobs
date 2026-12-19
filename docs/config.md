@@ -600,3 +600,19 @@ natural:
 - `Regions.id()` 对应 region。spawnAllowed 检查出生点，combatAllowed 检查玩家。worldguard 是保留名。
 - `Items.id()` 对应自定义物品的命名空间。create 接收完整 ID，在验证和生成期间也可能调用，必须无副作用。没有对应注册时查询 ItemsAdder。
 - money 通过 Vault Economy 发放。自定义物品与货币各按个人贡献和距离资格独立结算一次，不随表内每次抽奖重复。服务缺失时拒绝新生成。结算时服务失效会记录失败，不回滚其他奖励，不自动重试。performance 显示 deposits、customItems、rewardFailures。
+
+## 快速配置与分文件
+
+主文件 mobs.yml 保留刷怪点、奖励表和全局设置。可在插件数据目录的 mobs/ 中按主题拆分 .yml 或 .yaml 文件，每份只放一个顶层 mobs 映射。支持跨文件继承，模板 ID 全局唯一。不要把备份留在这个目录。export 输出合并后的配置，Studio 下载的是完整文件，替换主文件前需移走已合并的分片。
+
+```yaml
+mobs:
+  sentry:
+    entity: HUSK
+    ai: guard
+    health: 40
+```
+
+省略 ai 保留原默认值。先合并继承，再用预设填充未指定的字段。melee 加快近战，ranged 偏向后撤并保持 6 格距离，caster 偏向施法并保持 4 格距离，guard 更持久地锁定仇恨。保持距离不超过 sight。远程和法师仍需为阶段配置可用的 Skill 技能。
+
+准星对准 32 格内的怪物，直接执行 /tmobs inspect 或 /tmobs trace。/tmobs spawn sentry 4 从脚下按每行四只向正 X、正 Z 排列，单次最多 16 只，遇到失败停止，已生成的保留。管理员用 /tmobs clearnear sentry 8 清理同世界半径 8 格内的指定模板，范围 1–32 格。移除主人也会按原规则回收其随从。

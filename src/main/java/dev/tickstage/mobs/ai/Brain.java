@@ -59,6 +59,7 @@ public final class Brain {
     private final Map<UUID, Double> threat = new HashMap<>();
     private State state = State.IDLE;
     private UUID target;
+    private boolean directed;
     private long lastVisible;
     private long clock;
     private double decay;
@@ -94,6 +95,11 @@ public final class Brain {
     /** Evaluate the pool once, for the winner of threat selection, never a stale target. */
     public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy,
                          Weights weights, Predicate<Seen> canCast) {
+        return step(tick, homeDistance, observations, policy, weights, canCast, null, false);
+    }
+
+    public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy,
+                         Weights weights, Predicate<Seen> canCast, UUID focus, boolean guard) {
         if (terminal()) return fixed(Action.WAIT, "terminal");
         Objects.requireNonNull(weights, "weights");
         nonNegative(homeDistance, "homeDistance");
@@ -105,18 +111,23 @@ public final class Brain {
 
         Seen current = null;
         Seen best = null;
+        Seen order = null;
         for (Seen seen : observations) {
             if (seen.distance() > policy.leashRadius()) continue;
             boolean tracked = seen.id().equals(target);
             if (tracked) current = seen;
             if (!seen.visible()) continue;
             if (!tracked && seen.distance() > policy.aggroRadius() && !threat.containsKey(seen.id())) continue;
+            if (seen.id().equals(focus) && seen.distance() <= policy.aggroRadius()) order = seen;
             if (best == null || preferred(seen, best)) best = seen;
         }
-        if (current != null && current.visible() && best != null &&
+        if (!directed && current != null && current.visible() && best != null &&
                 threatOf(best) <= threatOf(current) * policy.switchRatio()) {
             best = current;
         }
+        // Orders cannot create threat. Once a directive ends, ordinary selection starts fresh.
+        directed = order != null && (!guard || threatOf(best) == 0);
+        if (directed) best = order;
         if (best == null) {
             if (current != null && tick - lastVisible < policy.loseSightTicks()) {
                 return fixed(Action.WAIT, "lost_sight");
@@ -131,11 +142,14 @@ public final class Brain {
         return choose(best, policy, weights, canCast.test(best));
     }
 
+    public boolean directed() { return directed; }
+
     public void reset() { if (!terminal()) enter(State.IDLE); }
     public void die() { if (!terminal()) enter(State.DEAD); }
     public void remove() { enter(State.REMOVED); }
 
     private void enter(State next) {
+        directed = false;
         state = next;
         target = null;
         threat.clear();

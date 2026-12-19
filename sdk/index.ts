@@ -57,6 +57,15 @@ export interface Movement {
   repathTicks?: number;
 }
 
+const squadRoles = ["leader", "assault", "flank", "guard"] as const;
+
+export interface Squad {
+  id: string;
+  role?: typeof squadRoles[number];
+  radius?: number;
+  ttlTicks?: number;
+}
+
 export interface Growth {
   minLevel?: number;
   maxLevel?: number;
@@ -73,6 +82,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  squad?: Squad;
   behavior?: Behavior;
   movement?: Movement;
   growth?: Growth;
@@ -255,13 +265,23 @@ function validateGrowth(growth: Growth | undefined, path: string) {
   range(growth.eliteDamage, path + ".eliteDamage", 1, 10);
 }
 
+function validateSquad(squad: Squad | undefined, path: string) {
+  if (squad === undefined) return;
+  mapping(squad, path, ["id", "role", "radius", "ttlTicks"]);
+  id(squad.id, path + ".id");
+  if (squad.role !== undefined) check(squadRoles.includes(squad.role), path + ".role", "unknown squad role");
+  range(squad.radius, path + ".radius", 1, 128);
+  range(squad.ttlTicks, path + ".ttlTicks", 5, 200, true);
+}
+
 function validateMob(mob: Mob, path: string) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad"]);
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
   validateGrowth(mob.growth, path + ".growth");
+  validateSquad(mob.squad, path + ".squad");
   check(mob.entity !== undefined && entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");
   range(mob.health, path + ".health", 0.1, 1024);

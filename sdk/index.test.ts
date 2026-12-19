@@ -364,3 +364,55 @@ test("growth supports fixed levels, capped attributes and inclusive bounds", () 
   rejectMob({ growth: { minLevel: 2, maxLevel: 1 } }, "growth.maxLevel");
   rejectMob({ growth: true }, "growth");
 });
+
+test("squads allow neutral members, defaults, and inclusive limits", () => {
+  const yaml = mobsYaml({ mobs: {
+    a: { entity: "HUSK", squad: { id: "demo:unit.a", radius: 1, ttlTicks: 5, role: "leader" } },
+    b: { extends: "a", squad: { id: "demo:unit.a", radius: 128, ttlTicks: 200, role: "flank" } },
+    c: { extends: "a", squad: { id: "demo:unit.a" } },
+    d: { extends: "c", faction: "other", squad: { id: "demo:unit.a", radius: 3.5, role: "guard" } },
+  } });
+  assert.equal(yaml.match(/"id": "demo:unit.a"/g)?.length, 4);
+  assert.equal(yaml.match(/"ttlTicks":/g)?.length, 2);
+  assert.equal(yaml.match(/"role":/g)?.length, 3);
+});
+
+test("squad validation checks ID, role, duration, radius and complete overrides", () => {
+  rejectMob({ squad: false }, "squad");
+  rejectMob({ squad: {} }, "squad.id");
+  for (const [key, invalid] of Object.entries({
+    id: ["", "Bad", "unit/a", "x".repeat(97), null],
+    role: ["Leader", "medic", 1], radius: [0.99, 128.01, Infinity, "2"], ttlTicks: [4, 200.01, 5.5, NaN],
+    extra: [true],
+  })) for (const value of invalid) rejectMob({ squad: { id: "s", [key]: value } }, "squad." + key);
+  assert.throws(() => defineMobs({ mobs: {
+    base: { entity: "HUSK", squad: { id: "team" } },
+    child: { extends: "base", squad: { role: "leader" } },
+  } } as unknown as Catalog), /mobs.child.squad.id:/);
+});
+
+test("squad fixture emits four stationary roles and a levelled leader without overwriting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-squad-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("squad.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.deepEqual([...yaml.matchAll(/^  "([a-z]+)":$/gm)].map(match => match[1]),
+      ["lead", "rush", "wing", "sentry"]);
+    assert.deepEqual([...yaml.matchAll(/"role": "([a-z]+)"/g)].map(match => match[1]),
+      ["leader", "assault", "flank", "guard"]);
+    assert.equal(yaml.match(/"extends": "rush"/g)?.length, 3);
+    assert.equal(yaml.match(/"id": "demo:patrol"/g)?.length, 4);
+    assert.match(yaml, /"name": ".*\{level\}"/);
+    assert.match(yaml, /"minLevel": 2\s+"healthPerLevel": 10/);
+    assert.match(yaml, /"entity": "HUSK"\s+"health": 60\s+"sight": 24\s+"leash": 40\s+"speed": 0.5/);
+    assert.match(yaml, /"behavior":\s+"action": "wait"/);
+    assert.doesNotMatch(yaml, /"faction":/);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

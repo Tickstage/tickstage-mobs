@@ -2,6 +2,7 @@ package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.ai.Summons;
+import dev.tickstage.mobs.ai.SquadBoard;
 import static dev.tickstage.mobs.MobLifecycleEvent.Kind.*;
 import dev.tickstage.mobs.skill.SkillBridge;
 import java.io.*;
@@ -20,6 +21,7 @@ import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
+    private final SquadBoard board = new SquadBoard();
     private final Summons summons = new Summons();
     private final Queue<MobLifecycleEvent> events = new ArrayDeque<>();
     private final long[] recent = new long[400];
@@ -108,6 +110,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     private void detached(Actor actor, MobLifecycleEvent.Kind reason) {
+        board.remove(actor.id());
         actor.hide();
         pendingCleanup.add(actor.id());
         notify(reason, actor);
@@ -141,7 +144,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         try {
             Bukkit.getMobGoals().removeAllGoals(mob);
             mob.setTarget(null);
-            var actor = new Actor(mob, spec, point, skills, traits);
+            var actor = new Actor(mob, spec, point, skills, traits, board);
             actor.nextStep = tick + actors.size() % 5;
             actors.put(actor.id(), actor);
             notify(SPAWN, actor);
@@ -172,6 +175,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private void pulse() {
         tick++;
+        board.expire(tick);
         long start = System.nanoTime();
         flushCleanup();
         for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
@@ -232,7 +236,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Arrays.sort(sample);
         long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
         return "p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
-                + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
+                + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {

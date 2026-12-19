@@ -23,7 +23,7 @@ mobs:
 | extends | 省略 | 单个父模板 ID |
 | growth | 省略 | 生成时确定等级、精英状态、最大生命与近战伤害 |
 | entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON |
-| name | 模板 ID | 非空显示名 |
+| name | 模板 ID | 非空显示名，支持 `{level}` 和 `{elite}` |
 | health | 20 | 最大生命，0.1–1024 |
 | speed | 1 | 导航速度倍率，0.05–5 |
 | damage | 4 | 基础近战伤害，0–2048 |
@@ -35,6 +35,7 @@ mobs:
 | threatDecay | 0.05 | 每 20 tick 衰减的仇恨比例，0–1 |
 | switchRatio | 1.25 | 换目标所需的仇恨倍率，1–100 |
 | faction | neutral | 阵营 ID，neutral 不主动分享仇恨 |
+| squad | 省略 | 可选小队及角色配置 |
 | assistRadius | 0 | 同阵营协助半径，整数 0–128。0 关闭主动分享，非零时向附近同阵营友军分享一半新增仇恨 |
 | keepDistance | 0 | 主动后撤的距离阈值，0 至 sight，0 关闭后撤 |
 | movement | 见下表 | 战斗侧移、丢失视线后的搜索与寻路间隔 |
@@ -54,7 +55,7 @@ mobs:
 mobs:
   veteran:
     extends: guard
-    name: 资深守卫
+    name: "{elite}资深守卫 Lv.{level}"
     growth:
       minLevel: 3
       healthPerLevel: 5
@@ -68,6 +69,8 @@ mobs:
     damage: 4
 ```
 
+`{level}` 显示实例等级，`{elite}` 在精英名称中显示 ★，普通个体显示空串。用 `/tmobs inspect <uuid>` 查看 `Traits` 中的等级 `level`、精英标记 `elite`、最大生命 `maxHealth` 和基础近战伤害 `meleeDamage`。
+
 上例的资深守卫固定为 3 级。普通个体有 50 点最大生命和 6 点基础近战伤害，20% 概率生成精英个体，分别提高到 75 和 12。生成后等级与精英身份保持不变，脱战重置不重新抽取。
 
 | growth 字段 | 默认值 | 约束 |
@@ -78,6 +81,33 @@ mobs:
 | eliteHealth、eliteDamage | 1 | 精英生命与近战伤害倍率，范围 1 至 10 |
 
 最终数值按 `(基础值 + (等级 - 1) × 每级增量) × 倍率` 计算。普通个体倍率为 1。生命上限为 1024，近战伤害上限为 2048。技能等级仍由阶段的技能配置决定。
+
+## 小队协作
+
+同世界、同阵营且 `squad.id` 相同的成员可以共享小队目标。使用默认阵营 `neutral` 也能组队。小队协作无需打开 `assistRadius`。省略 `squad` 时不加入小队。继承模板后若修改小队角色，要重新写出完整的 `squad` 配置。
+
+```yaml
+mobs:
+  captain:
+    entity: HUSK
+    squad: {id: ruins, role: leader, radius: 24, ttlTicks: 30}
+  soldier:
+    extends: captain
+    squad: {id: ruins}
+  scout:
+    extends: captain
+    squad: {id: ruins, role: flank}
+  sentry:
+    extends: captain
+    squad: {id: ruins, role: guard}
+```
+
+| squad 字段 | 默认值 | 约束与行为 |
+|---|---|---|
+| id | 必填 | 小队 ID，格式与模板 ID 相同 |
+| role | assault | leader 发布目标，assault 集火，flank 集火并尝试侧翼绕行，guard 优先响应自身仇恨 |
+| radius | 24 | 小队协作半径，1 至 128 格 |
+| ttlTicks | 30 | 小队目标有效期，整数 5 至 200 tick |
 
 ## 战斗移动
 

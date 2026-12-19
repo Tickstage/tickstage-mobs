@@ -3,6 +3,7 @@ package dev.tickstage.mobs;
 import dev.tickstage.mobs.ai.Brain;
 import dev.tickstage.mobs.ai.PhaseMachine;
 import dev.tickstage.mobs.ai.SkillPlanner;
+import dev.tickstage.mobs.ai.SquadBoard;
 import org.bukkit.boss.*;
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.skill.SkillBridge;
@@ -21,6 +22,9 @@ final class Actor {
     final Reaction reaction;
     final Location home;
     private final SkillBridge skills;
+    private final SquadBoard board;
+    private UUID focus;
+    private long flankUntil;
     private Brain.Decision last;
     private long nextAttack, nextCast, returnSince, encounter, engagedAt;
     private final GroundNavigation navigation;
@@ -36,13 +40,14 @@ final class Actor {
     long nextStep;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board) {
         this.mob = mob;
         this.spec = spec;
         this.traits = traits;
         displayName = display(spec.name(), traits);
         this.spawner = spawner;
         this.skills = skills;
+        this.board = board;
         home = mob.getLocation();
         navigation = new GroundNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
@@ -65,7 +70,8 @@ final class Actor {
     }
 
     String trace() {
-        return describe() + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
+        return describe() + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
+                + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
                 + " pool=" + planner.trace();
@@ -85,6 +91,9 @@ final class Actor {
     }
 
     private void restore() {
+        board.remove(id());
+        focus = null;
+        flankUntil = 0;
         memory.endCombat();
         reaction.reset();
         phases.reset();
@@ -163,6 +172,17 @@ final class Actor {
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
                 spec.keepDistance(), range, ticket == null && tick >= nextAttack, false, spec.threatDecay(), spec.switchRatio());
+        Squad squad = spec.squad();
+        boolean leader = squad != null && squad.role().equals("leader");
+        UUID previousFocus = focus;
+        focus = null;
+        if (squad != null && !leader && !observed.isEmpty()) {
+            var visibleTargets = new HashSet<UUID>();
+            for (var seen : observed)
+                if (seen.visible() && seen.distance() <= spec.sight()) visibleTargets.add(seen.id());
+            focus = board.focus(tick, at.getWorld().getUID(), spec.faction(), squad.id(),
+                    at.getX(), at.getY(), at.getZ(), squad.radius(), visibleTargets);
+        }
         UUID previousTarget = brain.target();
         last = brain.step(tick, at.distance(home), observed, policy, current.weights(), seen -> {
             if (ticket != null || tick < nextCast || current.skills().isEmpty() || current.weights().cast() == 0)
@@ -170,8 +190,19 @@ final class Actor {
             selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / traits.maxHealth()),
                     current.skills(), skill -> skills.cooldownRemaining(id(), skill));
             return selected != null;
-        });
+        }, focus, squad != null && squad.role().equals("guard"));
         var state = brain.state();
+        if (leader) {
+            if (state != Brain.State.COMBAT) board.remove(id());
+            else for (var seen : observed) {
+                if (seen.visible() && seen.id().equals(last.target())) {
+                    board.publish(tick, at.getWorld().getUID(), spec.faction(), squad.id(), id(), seen.id(),
+                            at.getX(), at.getY(), at.getZ(), squad.ttlTicks());
+                    break;
+                }
+            }
+        }
+        if (brain.directed() && !Objects.equals(previousFocus, focus)) flankUntil = tick + 20;
         if (before != state) {
             stop();
             engagedAt = tick;
@@ -255,6 +286,11 @@ final class Actor {
                 || last.action() == Brain.Action.APPROACH))) {
             boolean clockwise = ((tick - engagedAt) / spec.movement().switchTicks()) % 2 == 0;
             navigation.maneuver(at, lastSeen, last.action() == Brain.Action.RETREAT, clockwise, speed, tick);
+            return true;
+        }
+        if (last.action() == Brain.Action.APPROACH && brain.directed() && tick < flankUntil
+                && squad != null && squad.role().equals("flank") && distance > spec.reach() + 1) {
+            navigation.flank(at, lastSeen, (id().getLeastSignificantBits() & 1) == 0, speed, tick);
             return true;
         }
         if (last.action() == Brain.Action.APPROACH) {

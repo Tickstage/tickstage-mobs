@@ -102,7 +102,7 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -140,7 +140,19 @@ record CatalogReader(String path, Map<?, ?> values) {
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance),
-                values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null, growth());
+                values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
+                growth(), squad());
+    }
+
+    private Squad squad() {
+        if (!values.containsKey("squad")) return null;
+        var row = child("squad");
+        row.keys("id", "role", "radius", "ttlTicks");
+        String id = row.id("id", row.text("id", null));
+        String role = row.text("role", "assault");
+        if (!Set.of("leader", "assault", "flank", "guard").contains(role))
+            throw row.bad("role", "expected leader, assault, flank or guard");
+        return new Squad(id, role, row.number("radius", 24, 1, 128), row.integer("ttlTicks", 30, 5, 200));
     }
 
     private Growth growth() {

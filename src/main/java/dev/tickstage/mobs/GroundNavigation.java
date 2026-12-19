@@ -58,10 +58,19 @@ final class GroundNavigation {
     }
 
     void maneuver(Location at, Location target, boolean retreat, boolean clockwise, double speed, long tick) {
-        if (!begin(retreat ? "RETREAT" : clockwise ? "STRAFE_CW" : "STRAFE_CCW", tick)) return;
+        moveArc(at, target, retreat, clockwise, speed, tick, spec.movement().strafeRadius(),
+                retreat ? "RETREAT" : clockwise ? "STRAFE_CW" : "STRAFE_CCW");
+    }
+
+    void flank(Location at, Location target, boolean clockwise, double speed, long tick) {
+        moveArc(at, target, false, clockwise, speed, tick, Math.max(2, spec.reach()), "FLANK");
+    }
+
+    private void moveArc(Location at, Location target, boolean retreat, boolean clockwise, double speed,
+                         long tick, double radius, String action) {
+        if (!begin(action, tick)) return;
         Point self = new Point(at.getX(), at.getZ());
         Point enemy = new Point(target.getX(), target.getZ());
-        double radius = spec.movement().strafeRadius();
         List<Point> options = retreat ? TacticalMotion.retreat(self, enemy)
                 : TacticalMotion.strafe(self, enemy, radius, clockwise);
         int budget = 3;

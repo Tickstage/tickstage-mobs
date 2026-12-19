@@ -1136,3 +1136,11 @@ test("spawn conditions reject unknown filters, inverted light bounds and invalid
       error instanceof TypeError && error.message.startsWith("spawns.gate.conditions." + field + ":"));
   rejectMob({ conditions: {} }, "conditions");
 });
+
+test("warden phase requires a concrete guard and breakable skill", () => {
+  const phase = { id: "sunder", target: "aim", skill: "warden:sunder_cone", skillRange: 16,
+    staggerTicks: 40, guard: "escort" } as const;
+  assert.match(mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]},escort:{entity:"HUSK"}}}), /"aim"/);
+  assert.throws(() => mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]}}}), /unknown guard/);
+  rejectMob({phases:[{id:"broken",staggerTicks:40}]}, "phases[0].staggerTicks");
+});

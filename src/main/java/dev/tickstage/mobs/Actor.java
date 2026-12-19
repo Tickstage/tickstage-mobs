@@ -28,7 +28,7 @@ final class Actor {
     final Reaction reaction;
     final dev.tickstage.mobs.reward.Contribution contribution;
     final Encounter encounterGroup;
-    boolean enraged;
+    boolean enraged, phaseGuard;
     final Location home;
     private final SkillBridge skills;
     private final SquadBoard board;
@@ -44,7 +44,7 @@ final class Actor {
     private SkillBridge.Ticket ticket;
     private SkillRule selected, pending;
     private long submitted, pausedReturn = -1;
-    private long generation;
+    private long generation, breaks;
     private final List<SkillBridge.Ticket> residual = new ArrayList<>();
     long releases;
     private String lastRelease = "-", lastAttempt = "-";
@@ -95,6 +95,21 @@ final class Actor {
         }
         cadence.wake(now);
         return true;
+    }
+
+    void onPlayerStrike(long tick) {
+        int stagger = phases.current().staggerTicks();
+        if (stagger == 0 || ticket == null || pending == null || control.active("unstoppable", tick)) return;
+        var status = skills.status(ticket);
+        if (status == null || status.finished() || status.releasedAt() >= 0 || !skills.interrupt(id())) return;
+        generation++;
+        breaks++;
+        control.apply("stun", stagger, tick);
+        nextCast = tick + stagger;
+        stop();
+        cadence.wake(tick);
+        pollCast(tick);
+        mob.getWorld().spawnParticle(Particle.CRIT, mob.getEyeLocation(), 18, .4, .3, .4, .12);
     }
 
     private void strike(LivingEntity target, long tick) {
@@ -164,7 +179,7 @@ final class Actor {
     String routine() { return reaction.routine(); }
 
     String trace(long tick) {
-        return describe() + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
+        return describe() + " breaks=" + breaks + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
                 + " recovery=" + control.recovering(tick) + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts

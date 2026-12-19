@@ -71,6 +71,8 @@ export interface SkillOption {
 }
 
 export interface Phase {
+  staggerTicks?: number;
+  guard?: string;
   skills?: readonly SkillOption[];
   weights?: Weights;
   id: string;
@@ -637,7 +639,7 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "guard", "staggerTicks", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
     validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
@@ -648,6 +650,9 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
       p + ".threshold", "start at 1 and strictly decrease above 0");
     previous = threshold;
     range(phase.speedMultiplier, p + ".speedMultiplier", 0.05, 5);
+    range(phase.staggerTicks, p + ".staggerTicks", 1, 1200, true);
+    if (phase.staggerTicks !== undefined) check(!!phase.skill || !!phase.skills?.length, p + ".staggerTicks", "requires skill");
+    if (phase.guard !== undefined) id(phase.guard, p + ".guard");
     range(phase.scale, p + ".scale", 0.25, 4);
     if (phase.skills !== undefined) {
       check(phase.skill === undefined && phase.skillLevel === undefined && phase.skillRange === undefined
@@ -710,6 +715,13 @@ function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"])
       merged = { ...mobs[parent], ...merged };
     }
     validateMob(merged, path, tables);
+    for (const phase of merged.phases ?? []) {
+      if (!phase.guard) continue;
+      check(Object.hasOwn(mobs, phase.guard), path + ".phases", "unknown guard");
+      let guard = mobs[phase.guard];
+      for (let i = 0; i < 16 && guard.phases === undefined && guard.extends; i++) guard = mobs[guard.extends];
+      check(!guard.phases?.some(item => item.guard), path + ".phases", "nested guard");
+    }
   }
 }
 

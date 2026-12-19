@@ -43,6 +43,12 @@ record CatalogReader(String path, Map<?, ?> values) {
                 String id = key.toString();
                 mobs.put(templates.id(id, id), templates.resolve(id).mob(id, lootTables));
             }
+            for (var mob : mobs.values()) for (var phase : mob.phases()) {
+                if (phase.guard().isEmpty()) continue;
+                var guard = mobs.get(phase.guard());
+                if (guard == null || guard.phases().stream().anyMatch(g -> !g.guard().isEmpty()))
+                    throw templates.bad(mob.id() + ".phases", "unknown or nested guard " + phase.guard());
+            }
             var spawns = new LinkedHashMap<String, SpawnPoint>();
             if (root.values.containsKey("spawns")) {
                 var points = root.child("spawns");
@@ -198,7 +204,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale");
+                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale", "staggerTicks", "guard");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -463,17 +469,24 @@ record CatalogReader(String path, Map<?, ?> values) {
     private Phase phase(String name, double threshold, double sight, Weights baseWeights) {
         double speed = number("speedMultiplier", 1, 0.05, 5);
         double scale = number("scale", 1, 0.25, 4);
+        int stagger = values.containsKey("staggerTicks") ? integer("staggerTicks", 0, 1, 1200) : 0;
+        String guard = optionalId("guard");
         Weights merged = weights(baseWeights);
         boolean hasSkill = values.containsKey("skill");
         boolean hasOptions = values.containsKey("skillLevel") || values.containsKey("skillRange")
                 || values.containsKey("target");
         if (values.containsKey("skills")) {
             if (hasSkill || hasOptions) throw bad("skills", "cannot combine with skill, skillLevel, skillRange or target");
-            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale);
+            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale, stagger, guard);
         }
         if (!hasSkill && hasOptions) throw bad("skill", "required for skillLevel, skillRange or target");
-        return new Phase(name, threshold, speed, hasSkill ? id("skill", text("skill", null)) : "",
-                integer("skillLevel", 1, 1, 1000), hasSkill ? range("skillRange", sight) : 0, target(), merged, scale);
+        if (!hasSkill && stagger > 0) throw bad("staggerTicks", "requires skill or skills");
+        String skill = hasSkill ? id("skill", text("skill", null)) : "";
+        int level = integer("skillLevel", 1, 1, 1000);
+        double reach = hasSkill ? range("skillRange", sight) : 0;
+        String target = target();
+        List<SkillRule> rules = hasSkill ? List.of(new SkillRule(skill, level, target, 0, reach, 0, 0, 0, 1, "", 0)) : List.of();
+        return new Phase(name, threshold, speed, skill, level, reach, target, merged, rules, scale, stagger, guard);
     }
 
     private List<SkillRule> skills(double sight) {

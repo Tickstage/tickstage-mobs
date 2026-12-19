@@ -1,0 +1,36 @@
+mobs:
+  warden:ruin_warden:
+    entity: HUSK
+    name: 遗迹典狱官
+    faction: warden:ruins
+    health: 160
+    damage: 5
+    sight: 20
+    leash: 28
+    speed: 0.9
+    bossBar: true
+    boss: {wipeTicks: 60}
+    weights: {cast: 2}
+    phases:
+      - id: quake
+        skill: warden:quake_slam
+        skillLevel: 1
+        target: point
+        skillRange: 16
+      - id: sunder
+        threshold: 0.5
+        skill: warden:sunder_cone
+        skillLevel: 1
+        target: aim
+        skillRange: 16
+        staggerTicks: 40
+        guard: warden:ruin_guard
+  warden:ruin_guard:
+    entity: HUSK
+    name: 遗迹护卫
+    faction: warden:ruins
+    health: 16
+    damage: 2
+    sight: 20
+    leash: 28
+    ai: guard

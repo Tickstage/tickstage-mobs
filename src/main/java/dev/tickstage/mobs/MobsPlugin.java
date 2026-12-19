@@ -322,7 +322,16 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                     }
                 }
                 if (!Objects.equals(oldTarget, actor.brain.target())) notify(TARGET, actor);
-                if (oldPhase != actor.phaseIndex() && state == Brain.State.COMBAT) notify(PHASE, actor);
+                if (state == Brain.State.COMBAT && (oldState != state || oldPhase != actor.phaseIndex())) {
+                    if (oldPhase != actor.phaseIndex()) {
+                        for (UUID child : children(actor.id())) {
+                            var prior = actors.get(child);
+                            if (prior != null && prior.phaseGuard) remove(child);
+                        }
+                        notify(PHASE, actor);
+                    }
+                    spawnGuard(actor);
+                }
             } catch (RuntimeException e) {
                 getLogger().log(Level.WARNING, "Retiring " + actor.id(), e);
                 remove(actor.id());
@@ -336,6 +345,25 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         long micros = (System.nanoTime() - start) / 1000;
         recent[(int)((tick - 1) % recent.length)] = micros;
         peakMicros = Math.max(peakMicros, micros);
+    }
+
+    private void spawnGuard(Actor owner) {
+        String guard = owner.spec.phases().get(owner.phaseIndex()).guard();
+        if (guard.isEmpty()) return;
+        var template = catalog.mobs().get(guard);
+        if (template == null) return;
+        var at = owner.mob.getLocation();
+        var point = new SpawnPoint("guard", guard, at.getWorld().getName(), at.getX(), at.getBlockY(),
+                at.getZ(), 200, 1, 16, 3, 1, SpawnConditions.DEFAULT, 2);
+        var spot = SpawnArea.pick(at.getWorld(), point, template, ThreadLocalRandom.current());
+        if (spot == null) return;
+        try {
+            var child = actors.get(summon(owner.id(), guard, spot));
+            child.phaseGuard = true;
+            if (owner.brain.target() != null) addThreat(child.id(), owner.brain.target(), 1);
+        } catch (IllegalArgumentException failure) {
+            getLogger().warning("Guard skipped: " + failure.getMessage());
+        }
     }
 
     private void flushCleanup() {
@@ -499,6 +527,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 || !Actor.eligible(player) || !Double.isFinite(event.getFinalDamage())) return;
         double damage = Math.min(actor.mob.getHealth(), event.getFinalDamage());
         if (damage <= 0 || actor.brain.state() == dev.tickstage.mobs.ai.Brain.State.RETURNING) return;
+        if (event.getDamager() == player && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+                && actor.mob.getHealth() > damage) actor.onPlayerStrike(tick);
         actor.contribution.add(player.getUniqueId(), damage);
         addThreat(actor.id(), player.getUniqueId(), damage);
     }

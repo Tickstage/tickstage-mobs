@@ -5,9 +5,11 @@ import java.util.List;
 
 public record Phase(String id, double threshold, double speedMultiplier,
                     String skill, int skillLevel, double skillRange, String target, Weights weights,
-                    List<SkillRule> skills, double scale) {
+                    List<SkillRule> skills, double scale, int staggerTicks, String guard) {
     public Phase {
         skills = List.copyOf(skills);
+        if (staggerTicks < 0 || staggerTicks > 1200 || staggerTicks > 0 && skills.isEmpty())
+            throw new IllegalArgumentException("staggerTicks requires a skill and 1..1200 ticks");
         if (!Double.isFinite(scale) || scale < 0.25 || scale > 4)
             throw new IllegalArgumentException("Phase scale must be in [0.25, 4]");
     }
@@ -15,7 +17,7 @@ public record Phase(String id, double threshold, double speedMultiplier,
     public Phase(String id, double threshold, double speedMultiplier,
                  String skill, int skillLevel, double skillRange, String target, Weights weights,
                  List<SkillRule> skills) {
-        this(id, threshold, speedMultiplier, skill, skillLevel, skillRange, target, weights, skills, 1);
+        this(id, threshold, speedMultiplier, skill, skillLevel, skillRange, target, weights, skills, 1, 0, "");
     }
 
     public Phase(String id, double threshold, double speedMultiplier,
@@ -27,7 +29,7 @@ public record Phase(String id, double threshold, double speedMultiplier,
                  String skill, int skillLevel, double skillRange, String target, Weights weights, double scale) {
         this(id, threshold, speedMultiplier, skill, skillLevel, skillRange, target, weights,
                 skill.isEmpty() ? List.of() : List.of(new SkillRule(skill, skillLevel, target,
-                        0, skillRange, 0, 0, 0, 1, "", 0)), scale);
+                        0, skillRange, 0, 0, 0, 1, "", 0)), scale, 0, "");
     }
 
     public Phase(String id, double threshold, double speedMultiplier,

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * One mutable decision engine per mob, confined to its host thread. The host supplies a
@@ -87,6 +88,12 @@ public final class Brain {
     }
 
     public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy, Weights weights) {
+        return step(tick, homeDistance, observations, policy, weights, ignored -> policy.castReady());
+    }
+
+    /** Evaluate the pool once, for the winner of threat selection, never a stale target. */
+    public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy,
+                         Weights weights, Predicate<Seen> canCast) {
         if (terminal()) return fixed(Action.WAIT, "terminal");
         Objects.requireNonNull(weights, "weights");
         nonNegative(homeDistance, "homeDistance");
@@ -121,7 +128,7 @@ public final class Brain {
         state = State.COMBAT;
         target = best.id();
         lastVisible = tick;
-        return choose(best, policy, weights);
+        return choose(best, policy, weights, canCast.test(best));
     }
 
     public void reset() { if (!terminal()) enter(State.IDLE); }
@@ -175,18 +182,18 @@ public final class Brain {
         return new Score(action, base * weight, reason + "*" + weight);
     }
 
-    private Decision choose(Seen selected, Policy p, Weights weights) {
+    private Decision choose(Seen selected, Policy p, Weights weights, boolean castReady) {
         double distance = selected.distance();
         boolean tooClose = distance < p.keepDistance();
         boolean meleeRange = distance <= p.meleeReach();
         boolean castRange = p.castRange() > 0 && distance <= p.castRange();
-        boolean holdForCast = weights.cast() > 0 && castRange && (p.castReady() || p.keepDistance() > 0);
+        boolean holdForCast = weights.cast() > 0 && castRange && (castReady || p.keepDistance() > 0);
         boolean moveCloser = !tooClose && !meleeRange && !holdForCast;
         var scores = List.of(
                 score(Action.RETREAT, tooClose ? 1 : 0, weights.retreat(),
                         tooClose ? "inside_buffer" : "safe_distance"),
-                score(Action.CAST, castRange && p.castReady() ? 0.95 : 0, weights.cast(),
-                        !castRange ? "out_of_range" : p.castReady() ? "cast_ready" : "unavailable"),
+                score(Action.CAST, castRange && castReady ? 0.95 : 0, weights.cast(),
+                        !castRange ? "out_of_range" : castReady ? "cast_ready" : "unavailable"),
                 score(Action.MELEE, meleeRange && p.meleeReady() ? 0.9 : 0, weights.melee(),
                         !meleeRange ? "out_of_range" : p.meleeReady() ? "melee_ready" : "cooldown"),
                 score(Action.APPROACH, moveCloser ? 0.5 + 0.3 * distance / Math.max(1, p.leashRadius()) : 0,

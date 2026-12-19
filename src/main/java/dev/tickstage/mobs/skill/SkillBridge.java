@@ -35,6 +35,10 @@ public final class SkillBridge {
         return call(false, false, (api, provider) -> true);
     }
 
+    public boolean trackingAvailable() {
+        return call(false, false, (api, provider) -> api.tracking != null);
+    }
+
     public boolean hasSkill(String id) {
         return maxLevel(id) > 0;
     }
@@ -68,6 +72,18 @@ public final class SkillBridge {
     public static final class Ticket {
         private final WeakReference<Object> provider;
         private final Object handle;
+
+        /** Map a Skill tick to the local host clock without assuming equal plugin start times. */
+        public long releaseTick(long submitted, long observed, Snapshot state) {
+            if (state.releasedAt() < 0) return -1;
+            try {
+                long start = (long) handle.getClass().getMethod("startedAt").invoke(handle);
+                long elapsed = Math.clamp(state.releasedAt() - start, 0, observed - submitted);
+                return submitted + elapsed;
+            } catch (ReflectiveOperationException | RuntimeException unavailable) {
+                return observed;
+            }
+        }
 
         private Ticket(Object provider, Object handle) {
             this.provider = new WeakReference<>(provider);

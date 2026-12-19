@@ -4,7 +4,22 @@ const targets = ["enemy", "point", "self"] as const;
 const weightKeys = ["melee", "cast", "approach", "retreat", "wait"] as const;
 export type Weights = Readonly<Partial<Record<typeof weightKeys[number], number>>>;
 
+export interface SkillOption {
+  id: string;
+  level?: number;
+  target?: typeof targets[number];
+  minRange?: number;
+  range?: number;
+  priority?: number;
+  intervalTicks?: number;
+  minHealth?: number;
+  maxHealth?: number;
+  after?: string;
+  windowTicks?: number;
+}
+
 export interface Phase {
+  skills?: readonly SkillOption[];
   weights?: Weights;
   id: string;
   threshold?: number;
@@ -100,6 +115,47 @@ function validateWeights(weights: Weights | undefined, path: string) {
   for (const key of weightKeys) range(weights[key], path + "." + key, 0, 10);
 }
 
+function validateSkills(skills: readonly SkillOption[], path: string, sight: number) {
+  const options = list(skills, path);
+  check(options.length >= 1 && options.length <= 16, path, "expected 1 to 16 skills");
+  const byId = new Map<string, SkillOption>();
+  for (const [i, option] of options.entries()) {
+    const p = path + "[" + i + "]";
+    mapping(option, p, ["id", "level", "target", "minRange", "range", "priority", "intervalTicks",
+      "minHealth", "maxHealth", "after", "windowTicks"]);
+    id(option.id, p + ".id");
+    check(!byId.has(option.id), p + ".id", "duplicate skill");
+    byId.set(option.id, option);
+    range(option.level, p + ".level", 1, 1000, true);
+    if (option.target !== undefined) check(targets.includes(option.target), p + ".target", "unknown target");
+    range(option.range, p + ".range", 0.1, Math.min(64, sight));
+    range(option.minRange, p + ".minRange", 0, option.range ?? Math.min(12, sight));
+    range(option.priority, p + ".priority", 0, 100, true);
+    range(option.intervalTicks, p + ".intervalTicks", 0, 72000, true);
+    range(option.minHealth, p + ".minHealth", 0, 1);
+    range(option.maxHealth, p + ".maxHealth", option.minHealth ?? 0, 1);
+    if (option.after !== undefined) {
+      id(option.after, p + ".after");
+      check(option.windowTicks !== undefined, p + ".windowTicks", "required by after");
+      range(option.windowTicks, p + ".windowTicks", 1, 72000, true);
+    } else {
+      check(option.windowTicks === undefined, p + ".windowTicks", "requires after");
+    }
+  }
+
+  // Resolve after collecting every ID so forward references work.
+  for (const [i, option] of options.entries()) {
+    const field = path + "[" + i + "].after";
+    if (option.after === undefined) continue;
+    check(byId.has(option.after), field, "unknown skill in this phase");
+    let next: string | undefined = option.after;
+    for (let links = 0; next !== undefined && links < options.length; links++) {
+      check(next !== option.id, field, "cyclic skill chain");
+      next = byId.get(next)?.after;
+    }
+  }
+}
+
 function validateMob(mob: Mob, path: string) {
   mapping(mob, path, ["name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
@@ -129,7 +185,7 @@ function validateMob(mob: Mob, path: string) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "skill", "target", "skillLevel", "skillRange", "weights"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
     validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
@@ -140,7 +196,11 @@ function validateMob(mob: Mob, path: string) {
       p + ".threshold", "start at 1 and strictly decrease above 0");
     previous = threshold;
     range(phase.speedMultiplier, p + ".speedMultiplier", 0.05, 5);
-    if (phase.skill === undefined) {
+    if (phase.skills !== undefined) {
+      check(phase.skill === undefined && phase.skillLevel === undefined && phase.skillRange === undefined
+        && phase.target === undefined, p + ".skills", "cannot combine skills with single-skill fields");
+      validateSkills(phase.skills, p + ".skills", sight);
+    } else if (phase.skill === undefined) {
       check(phase.target === undefined && phase.skillLevel === undefined && phase.skillRange === undefined,
         p + ".skill", "required by target, skillLevel or skillRange");
     } else {

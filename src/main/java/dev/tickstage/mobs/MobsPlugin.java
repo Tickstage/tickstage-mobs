@@ -68,8 +68,13 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     private String missing(MobTemplate spec) {
-        for (Phase p : spec.phases())
-            if (!p.skill().isEmpty() && skills.maxLevel(p.skill()) < p.skillLevel()) return p.skill();
+        for (Phase phase : spec.phases()) {
+            for (SkillRule rule : phase.skills()) {
+                if (skills.maxLevel(rule.id()) < rule.level()) return rule.id();
+                if ((!rule.after().isEmpty() || rule.intervalTicks() > 0) && !skills.trackingAvailable())
+                    return rule.id() + " (requires tracked casts)";
+            }
+        }
         return null;
     }
 

@@ -93,24 +93,13 @@ record CatalogReader(String path, Map<?, ?> values) {
             phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights");
+                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
                 if (phases.isEmpty() ? threshold != 1 : threshold <= 0 || threshold >= phases.getLast().threshold())
                     throw phase.bad("threshold", "start at 1 and strictly decrease above 0");
-                boolean hasSkill = phase.values.containsKey("skill");
-                if (!hasSkill && (phase.values.containsKey("skillLevel") || phase.values.containsKey("skillRange")
-                        || phase.values.containsKey("target")))
-                    throw phase.bad("skill", "required for skillLevel, skillRange or target");
-                String target = phase.text("target", "enemy");
-                if (!Set.of("enemy", "point", "self").contains(target))
-                    throw phase.bad("target", "expected enemy, point or self");
-                phases.add(new Phase(name, threshold, phase.number("speedMultiplier", 1, 0.05, 5),
-                        hasSkill ? phase.id("skill", phase.text("skill", null)) : "",
-                        phase.integer("skillLevel", 1, 1, 1000),
-                        hasSkill ? phase.number("skillRange", Math.min(12, sight), 0.1, Math.min(64, sight)) : 0,
-                        target, phase.weights(baseWeights)));
+                phases.add(phase.phase(name, threshold, sight, baseWeights));
             }
             if (phases.isEmpty()) throw bad("phases", "expected at least one phase");
         }
@@ -129,6 +118,71 @@ record CatalogReader(String path, Map<?, ?> values) {
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), number("keepDistance", 0, 0, sight),
                 flag("bossBar"), integer("assistRadius", 0, 0, 128));
+    }
+
+    private Phase phase(String name, double threshold, double sight, Weights baseWeights) {
+        double speed = number("speedMultiplier", 1, 0.05, 5);
+        Weights merged = weights(baseWeights);
+        boolean hasSkill = values.containsKey("skill");
+        boolean hasOptions = values.containsKey("skillLevel") || values.containsKey("skillRange")
+                || values.containsKey("target");
+        if (values.containsKey("skills")) {
+            if (hasSkill || hasOptions) throw bad("skills", "cannot combine with skill, skillLevel, skillRange or target");
+            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight));
+        }
+        if (!hasSkill && hasOptions) throw bad("skill", "required for skillLevel, skillRange or target");
+        return new Phase(name, threshold, speed, hasSkill ? id("skill", text("skill", null)) : "",
+                integer("skillLevel", 1, 1, 1000), hasSkill ? range("skillRange", sight) : 0, target(), merged);
+    }
+
+    private List<SkillRule> skills(double sight) {
+        var entries = rows("skills");
+        if (entries.isEmpty() || entries.size() > 16) throw bad("skills", "expected 1 to 16 rules");
+        var rules = new LinkedHashMap<String, SkillRule>();
+        for (var row : entries) {
+            var rule = row.skill(sight);
+            if (rules.putIfAbsent(rule.id(), rule) != null) throw row.bad("id", "duplicate skill " + rule.id());
+        }
+        // Validate after parsing so a predecessor may appear later in the list.
+        for (var row : entries) {
+            var rule = rules.get(row.text("id", null));
+            if (!rule.after().isEmpty() && !rules.containsKey(rule.after()))
+                throw row.bad("after", "unknown predecessor " + rule.after());
+        }
+        for (var row : entries) {
+            String start = row.text("id", null);
+            String id = start;
+            for (int step = 0; !id.isEmpty() && step < rules.size(); step++) {
+                id = rules.get(id).after();
+                if (start.equals(id)) throw row.bad("after", "cycle through " + id);
+            }
+        }
+        return List.copyOf(rules.values());
+    }
+
+    private SkillRule skill(double sight) {
+        keys("id", "level", "target", "minRange", "range", "priority", "intervalTicks", "minHealth", "maxHealth",
+                "after", "windowTicks");
+        double range = range("range", sight);
+        double minHealth = number("minHealth", 0, 0, 1);
+        String after = values.containsKey("after") ? id("after", text("after", null)) : "";
+        if (after.isEmpty() && values.containsKey("windowTicks"))
+            throw bad("windowTicks", "requires after");
+        return new SkillRule(id("id", text("id", null)), integer("level", 1, 1, 1000), target(),
+                number("minRange", 0, 0, range), range, integer("priority", 0, 0, 100),
+                integer("intervalTicks", 0, 0, 72000), minHealth, number("maxHealth", 1, minHealth, 1),
+                after, after.isEmpty() ? 0 : integer("windowTicks", 0, 1, 72000));
+    }
+
+    private double range(String key, double sight) {
+        return number(key, Math.min(12, sight), 0.1, Math.min(64, sight));
+    }
+
+    private String target() {
+        String target = text("target", "enemy");
+        if (!Set.of("enemy", "point", "self").contains(target))
+            throw bad("target", "expected enemy, point or self");
+        return target;
     }
 
     private Weights weights(Weights base) {

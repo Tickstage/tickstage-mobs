@@ -67,3 +67,31 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 阶段按字段继承模板倍率。上例进入 pressure 后近战倍率为 2，接近倍率仍为 1.2。SDK 仅导出显式配置的字段，继承由服务端解析。倍率不改变射程和冷却等条件。
 
 Node.js 直接运行会擦除类型标记，不会替你做静态类型检查。SDK 运行时验证字段、范围和引用。具体物品是否存在、堆叠上限、世界与技能服务是否可用，仍以 Paper 的实际校验或运行结果为准。
+
+## 阶段技能池
+
+单技能阶段可沿用 `skill`。需要多个候选时，使用 `skills` 数组，每个阶段 1 到 16 项，不能同时写阶段级 `skill`、`target`、`skillLevel`、`skillRange`。不同阶段可分别使用两种写法。
+
+```ts
+import type { Phase } from "./index.ts";
+
+const phase: Phase = {
+  id: "opening",
+  skills: [
+    { id: "opener", target: "enemy", minRange: 2, range: 10, intervalTicks: 80 },
+    { id: "follow", target: "point", range: 10, priority: 10,
+      after: "opener", windowTicks: 40, minHealth: 0.2, maxHealth: 1 },
+  ],
+};
+```
+
+将该阶段放到模板的 `phases` 中，并替换成服务器已注册、目标类型匹配的技能 ID。
+
+| 候选字段 | 默认值与约束 |
+|---|---|
+| id | 必填，同阶段唯一 |
+| level、target | 等级默认 1，整数 1 到 1000。目标默认 enemy，可选 point、self |
+| minRange、range | 最小距离默认 0，不能大于最大距离。最大距离默认取 12 和 sight 的较小值，至少 0.1，不超过 64 和 sight |
+| priority、intervalTicks | 优先级为 0 到 100 的整数，最小施放间隔为 0 到 72000 的整数，单位 tick。两者默认 0 |
+| minHealth、maxHealth | 生命比例区间，默认 0 到 1，包含两端，允许相等 |
+| after、windowTicks | 指定同阶段前置技能时必须填写 1 到 72000 的整数窗口，单位 tick。前置技能可以靠后声明，禁止循环或跨阶段引用。没有 after 时省略窗口 |

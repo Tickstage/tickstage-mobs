@@ -130,3 +130,61 @@ test("example generates a catalog once and never overwrites the user's file", ()
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("multi-skill stages support forward references, equal bounds and phase-local reuse", () => {
+  const yaml = mobsYaml({ mobs: { guard: { entity: "HUSK", sight: 64, phases: [
+    { id: "first", skills: [
+      { id: "mod:follow", level: 1000, target: "point", minRange: 64, range: 64, priority: 100,
+        intervalTicks: 72000, minHealth: 0.4, maxHealth: 0.4, after: "opener", windowTicks: 72000 },
+      { id: "opener", target: "self", minRange: 0, range: 0.1, priority: 0, intervalTicks: 0 },
+    ] },
+    { id: "second", threshold: 0.5, skills: [{ id: "opener" }] },
+    { id: "last", threshold: 0.25, skill: "opener", target: "enemy" },
+  ] } } });
+  assert.match(yaml, /"after": "opener"/);
+  assert.match(yaml, /"windowTicks": 72000/);
+  assert.match(yaml, /"skill": "opener"/);
+  assert.equal(yaml.match(/"skills":/g)?.length, 2);
+  const skills = Array.from({ length: 16 }, (_, i) => i === 15 ? { id: "s15" }
+    : { id: "s" + i, after: "s" + (i + 1), windowTicks: 1 });
+  defineMobs({ mobs: { guard: { entity: "HUSK", phases: [{ id: "first", skills }] } } });
+});
+
+test("multi-skill lists reject malformed, duplicate and conflicting definitions", () => {
+  for (const skills of [true, {}, [], Array.from({ length: 17 }, (_, i) => ({ id: "s" + i }))]) {
+    rejectMob({ phases: [{ id: "first", skills }] }, "phases[0].skills");
+  }
+  for (const legacy of [{ skill: "a" }, { skillLevel: 1 }, { skillRange: 12 }, { target: "self" }]) {
+    rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }], ...legacy }] }, "phases[0].skills");
+  }
+  rejectMob({ phases: [{ id: "first", skills: [{}] }] }, "phases[0].skills[0].id");
+  rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }, { id: "a" }] }] }, "phases[0].skills[1].id");
+  rejectMob({ phases: [{ id: "first", skills: [{ id: "a", skillLevel: 2 }] }] }, "phases[0].skills[0].skillLevel");
+});
+
+test("skill field bounds and prerequisites are validated with precise paths", () => {
+  for (const [key, invalid] of Object.entries({
+    level: [0, 1.1, 1001], target: ["ground"], minRange: [-1, 12.1], range: [0, 19, NaN],
+    priority: [-1, 1.1, 101], intervalTicks: [-1, 1.5, 72001], minHealth: [-1, 1.1],
+    maxHealth: [-1, 1.1], windowTicks: [1], after: ["BAD"],
+  })) {
+    for (const value of invalid) rejectMob({ phases: [{ id: "x", skills: [{ id: "a", [key]: value }] }] },
+      "phases[0].skills[0]." + key);
+  }
+  rejectMob({ sight: 4, phases: [{ id: "x", skills: [{ id: "a", minRange: 5 }] }] }, "phases[0].skills[0].minRange");
+  rejectMob({ phases: [{ id: "x", skills: [{ id: "a", minHealth: 0.5, maxHealth: 0.4 }] }] },
+    "phases[0].skills[0].maxHealth");
+  for (const window of [{}, { windowTicks: 0 }, { windowTicks: 1.5 }, { windowTicks: 72001 }]) {
+    rejectMob({ phases: [{ id: "x", skills: [{ id: "a" }, { id: "b", after: "a", ...window }] }] },
+      "phases[0].skills[1].windowTicks");
+  }
+});
+
+test("after cannot reference another phase or form a cycle", () => {
+  const follow = (id: string, after: string) => ({ id, after, windowTicks: 10 });
+  rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }] },
+    { id: "second", threshold: 0.5, skills: [follow("b", "a")] }] }, "phases[1].skills[0].after");
+  rejectMob({ phases: [{ id: "x", skills: [follow("a", "a")] }] }, "phases[0].skills[0].after");
+  rejectMob({ phases: [{ id: "x", skills: [follow("c", "a"), follow("a", "b"), follow("b", "a")] }] },
+    "phases[0].skills[1].after");
+});

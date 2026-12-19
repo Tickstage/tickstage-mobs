@@ -76,7 +76,7 @@ phases:
     target: enemy
 ```
 
-`speedMultiplier` 默认 1，范围 0.05–5。使用技能时将 `demo:attack` 替换为服务器已安装的 Tickstage Skill 技能 ID。若任一阶段的技能或等级不可用，发布时该模板会列在 `unavailable` 中，无法生成。其他模板仍可使用。纯近战阶段省略以下全部字段。
+`speedMultiplier` 默认 1，范围 0.05–5。使用技能时将 `demo:attack` 替换为服务器已安装的 Tickstage Skill 技能 ID。若任一阶段的技能或等级不可用，发布时该模板会列在 `unavailable` 中，无法生成。其他模板仍可使用。纯近战阶段省略技能相关字段。每个阶段可以使用下表的单技能写法，或使用下文的技能池。
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
@@ -84,6 +84,43 @@ phases:
 | skillLevel | 1 | 整数 1–1000，不能超过技能实际等级上限 |
 | skillRange | 12 与 sight 的较小值 | 触发距离，0.1 至 sight，最大 64。实际施法还要通过 Skill 校验 |
 | target | enemy | enemy 指向敌人，point 指向地面位置，self 指向自身。应与 Skill 的定义一致 |
+
+### 多技能与衔接条件
+
+在阶段内填写 `skills` 列表时，省略同层的 `skill`、`skillLevel`、`skillRange` 和 `target`。每个阶段允许 1 至 16 条规则。单技能写法在加载后等价于只有一条规则的技能池。阶段的 `weights.cast` 调节整个施法动作相对于近战等动作的分数，技能池中的 `priority` 用于区分技能候选。
+
+```yaml
+phases:
+  - id: opening
+    skills:
+      - id: opener
+        target: enemy
+        minRange: 2
+        range: 10
+        intervalTicks: 80
+      - id: follow
+        target: point
+        range: 10
+        priority: 10
+        minHealth: 0.2
+        after: opener
+        windowTicks: 40
+```
+
+请将示例中的 `opener` 和 `follow` 替换为已安装的技能 ID，并同步修改 `after`。上例中后续技能要求施法者剩余生命至少 20%，前置技能窗口为 40 tick。进入候选后仍需满足 Skill 的冷却、消耗与目标校验。
+
+优先级越高越先选。同一优先级从上次尝试的下一项开始轮换，受理失败仅推动轮换。附加间隔从该技能上次确认释放时开始计时。前置技能必须是本阶段最近一次确认释放的技能，窗口包含最后一刻。切换阶段或脱战后清空这些记录。
+
+| 字段 | 默认值 | 约束 |
+|---|---|---|
+| id | 必填 | 本阶段内唯一的技能 ID |
+| level | 1 | 整数 1–1000，不能超过技能实际等级上限 |
+| target | enemy | enemy、point 或 self，含义同单技能写法 |
+| minRange、range | 0、12 与 sight 的较小值 | 距离含两端。range 为 0.1 至 sight，最大 64。minRange 为 0 至 range |
+| priority | 0 | 整数 0–100 |
+| intervalTicks | 0 | 附加施放间隔，整数 0–72000 tick |
+| minHealth、maxHealth | 0、1 | 施法者生命比例，含两端。满足 0 ≤ minHealth ≤ maxHealth ≤ 1 |
+| after、windowTicks | 均省略 | 指定 after 时必须给出 1–72000 的整数窗口，单位 tick。未指定 after 时不能填写窗口。仅允许引用同阶段技能，可引用后方条目，禁止循环 |
 
 ## 掉落
 

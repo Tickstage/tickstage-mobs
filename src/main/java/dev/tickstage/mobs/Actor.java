@@ -2,6 +2,7 @@ package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.ai.Brain;
 import dev.tickstage.mobs.ai.PhaseMachine;
+import dev.tickstage.mobs.ai.SkillPlanner;
 import org.bukkit.boss.*;
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.skill.SkillBridge;
@@ -21,7 +22,11 @@ final class Actor {
     private long nextAttack, nextCast, nextPath, returnSince, encounter;
     private final PhaseMachine phases;
     private final BossBar bar;
+    private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
+    private SkillRule selected, pending;
+    private long submitted, releases;
+    private String lastRelease = "-", lastAttempt = "-";
     private String castResult = "-";
     long nextStep;
     long paths, attacks, casts;
@@ -45,7 +50,9 @@ final class Actor {
 
     String trace() {
         return snapshot() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
-                + " paths=" + paths + " attacks=" + attacks + " casts=" + casts;
+                + " paths=" + paths + " attacks=" + attacks + " casts=" + casts
+                + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
+                + " pool=" + planner.trace();
     }
 
     static boolean eligible(Player p) {
@@ -65,8 +72,7 @@ final class Actor {
         memory.endCombat();
         phases.reset();
         hide();
-        ticket = null;
-        castResult = "-";
+        resetPlan();
         nextAttack = nextCast = nextPath = 0;
         mob.setHealth(spec.health());
     }
@@ -86,6 +92,38 @@ final class Actor {
         if (!mob.getPathfinder().moveTo(to, speed)) nextPath = tick + 20;
     }
 
+    private void resetPlan() {
+        planner.reset();
+        ticket = null;
+        selected = pending = null;
+        lastAttempt = lastRelease = castResult = "-";
+        nextCast = 0;
+    }
+
+    private void pollCast(long tick) {
+        if (ticket == null) return;
+        var status = skills.status(ticket);
+        if (status == null) {
+            castResult = "UNKNOWN";
+            pending = null;
+            ticket = null;
+            nextCast = Long.MAX_VALUE;
+            return;
+        }
+        if (pending != null && status.releasedAt() >= 0) {
+            planner.released(pending, ticket.releaseTick(submitted, tick, status));
+            lastRelease = pending.id();
+            releases++;
+            pending = null;
+        }
+        castResult = status.phase();
+        if (status.finished()) {
+            castResult += "/" + status.result();
+            ticket = null;
+            pending = null;
+        }
+    }
+
     // False requests safe retirement, never a forced chunk load or an unverified teleport.
     boolean step(long tick) {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
@@ -93,26 +131,14 @@ final class Actor {
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
             memory.nextPhase();
-            skills.cancel(id());
-            ticket = null;
+            if (ticket != null) skills.cancel(id());
+            resetPlan();
         }
-        if (ticket != null) {
-            var status = skills.status(ticket);
-            if (status != null && !status.finished()) {
-                castResult = status.phase();
-            } else {
-                castResult = status == null ? "UNKNOWN" : status.phase() + "/" + status.result();
-                ticket = null;
-            }
-        }
+        pollCast(tick);
         var current = phases.current();
-        boolean usesSkill = !current.skill().isEmpty();
-        boolean ready = ticket == null && usesSkill && tick >= nextCast && skills.cooldownRemaining(id(), current.skill()) == 0;
-        if (usesSkill && !skills.hasSkill(current.skill())) {
-            stop();
-            castResult = "UNAVAILABLE";
-            ready = false;
-        }
+        double range = 0;
+        for (var rule : current.skills()) range = Math.max(range, rule.range());
+        selected = null;
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
             for (Player p : at.getNearbyPlayers(spec.leash())) {
@@ -123,8 +149,14 @@ final class Actor {
             }
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
-                spec.keepDistance(), current.skillRange(), ticket == null && tick >= nextAttack, ready, spec.threatDecay(), spec.switchRatio());
-        last = brain.step(tick, at.distance(home), observed, policy, current.weights());
+                spec.keepDistance(), range, ticket == null && tick >= nextAttack, false, spec.threatDecay(), spec.switchRatio());
+        last = brain.step(tick, at.distance(home), observed, policy, current.weights(), seen -> {
+            if (ticket != null || tick < nextCast || current.skills().isEmpty() || current.weights().cast() == 0)
+                return false;
+            selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / spec.health()),
+                    current.skills(), skill -> skills.cooldownRemaining(id(), skill));
+            return selected != null;
+        });
         var state = brain.state();
         if (before != state) {
             nextPath = 0;
@@ -132,7 +164,7 @@ final class Actor {
             if (before == Brain.State.COMBAT) {
                 memory.endCombat();
                 skills.clearOwned(id());
-                ticket = null;
+                resetPlan();
                 hide();
             }
             if (state == Brain.State.RETURNING) returnSince = tick;
@@ -151,7 +183,12 @@ final class Actor {
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
         }
-        if (ticket != null || (usesSkill && !skills.hasSkill(current.skill()))) {
+        if (!current.skills().isEmpty() && !skills.available()) {
+            stop();
+            castResult = "UNAVAILABLE";
+            return true;
+        }
+        if (ticket != null) {
             stop();
             return true;
         }
@@ -182,16 +219,22 @@ final class Actor {
             attacks++;
             mob.swingMainHand();
             target.damage(spec.damage(), mob);
-        } else if (last.action() == Brain.Action.CAST && distance <= current.skillRange() && ready) {
+        } else if (last.action() == Brain.Action.CAST && selected != null
+                && distance >= selected.minRange() && distance <= selected.range()) {
+            submitted = tick;
             nextCast = tick + 10;
+            planner.attempted(selected);
+            lastAttempt = selected.id();
             casts++;
-            var admission = switch (current.target()) {
-                case "point" -> skills.castAtTracked(id(), target.getLocation(), current.skill(), current.skillLevel());
-                case "self" -> skills.castTracked(id(), null, current.skill(), current.skillLevel());
-                default -> skills.castTracked(id(), target.getUniqueId(), current.skill(), current.skillLevel());
+            var admission = switch (selected.target()) {
+                case "point" -> skills.castAtTracked(id(), target.getLocation(), selected.id(), selected.level());
+                case "self" -> skills.castTracked(id(), null, selected.id(), selected.level());
+                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level());
             };
             ticket = admission.ticket();
             castResult = admission.result();
+            pending = ticket == null ? null : selected;
+            pollCast(tick);
             if (castResult.equals("ERROR")) nextCast = Long.MAX_VALUE;
         }
         return true;

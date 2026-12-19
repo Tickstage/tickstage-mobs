@@ -45,6 +45,7 @@ final class Actor {
     private SkillRule selected, pending;
     private long submitted, pausedReturn = -1;
     private long generation, breaks;
+    private long lastBreak = -1, staggerUntil = -1;
     private final List<SkillBridge.Ticket> residual = new ArrayList<>();
     long releases;
     private String lastRelease = "-", lastAttempt = "-";
@@ -104,6 +105,8 @@ final class Actor {
         if (status == null || status.finished() || status.releasedAt() >= 0 || !skills.interrupt(id())) return;
         generation++;
         breaks++;
+        lastBreak = tick;
+        staggerUntil = tick + stagger;
         control.apply("stun", stagger, tick);
         nextCast = tick + stagger;
         stop();
@@ -179,7 +182,7 @@ final class Actor {
     String routine() { return reaction.routine(); }
 
     String trace(long tick) {
-        return describe() + " breaks=" + breaks + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
+        return describe() + " breaks=" + breaks + " lastBreak=" + lastBreak + " staggerUntil=" + staggerUntil + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
                 + " recovery=" + control.recovering(tick) + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
@@ -248,8 +251,7 @@ final class Actor {
         control.interrupt();
         revoke();
         planner.reset();
-        ticket = null;
-        selected = pending = null;
+        selected = null;
         lastAttempt = lastRelease = castResult = "-";
         nextCast = 0;
     }

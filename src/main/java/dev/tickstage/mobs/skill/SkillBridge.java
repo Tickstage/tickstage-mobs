@@ -34,10 +34,11 @@ public final class SkillBridge {
 
     public String problem(SkillRule rule) {
         return call("missing service", "metadata unavailable", (api, provider) -> {
+            String type = (String) api.targetType.invoke(provider, rule.id());
+            if (type == null || type.isBlank()) return "missing skill";
             int max = (int) api.maxLevel.invoke(provider, rule.id());
             if (max < 1) return "missing skill";
             if (max < rule.level()) return "level " + rule.level() + " exceeds " + max;
-            String type = (String) api.targetType.invoke(provider, rule.id());
             if (!rule.target().equals(type)) return "target " + rule.target() + " expected " + type;
             if (!rule.target().equals("self")) {
                 double range = (double) api.range.invoke(provider, rule.id(), rule.level());

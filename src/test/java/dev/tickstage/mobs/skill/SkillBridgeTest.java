@@ -47,7 +47,7 @@ class SkillBridgeTest {
         private Handle cleared;
         private Runnable duringSubmit;
         private BooleanSupplier permit;
-        public String targetType(String id) { return "aim"; }
+        public String targetType(String id) { return id.equals("known") ? "aim" : ""; }
         public double range(String id, int level) { return 16; }
 
         public Tracked castTracked(UUID actor, UUID enemy, String id, int level, BooleanSupplier permit) {
@@ -225,7 +225,7 @@ class SkillBridgeTest {
         service = new Service();
         var bridge = bridge(Tracking.class);
         assertNull(bridge.problem(rule("known", "aim", 1, 16)));
-        assertNotNull(bridge.problem(rule("missing", "aim", 1, 16)));
+        assertEquals("missing skill", bridge.problem(rule("missing", "aim", 1, 16)));
         assertNotNull(bridge.problem(rule("known", "point", 1, 16)));
         assertNotNull(bridge.problem(rule("known", "aim", 5, 16)));
         assertNotNull(bridge.problem(rule("known", "aim", 1, 16.01)));

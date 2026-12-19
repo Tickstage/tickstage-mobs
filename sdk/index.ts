@@ -32,11 +32,27 @@ export interface Rule {
   cooldownTicks?: number;
 }
 
+export interface RoutineStep {
+  action: typeof weightKeys[number];
+  delayTicks?: number;
+}
+
+export interface RoutineTrack {
+  repeat?: number;
+  steps: readonly RoutineStep[];
+}
+
+export interface Routine {
+  interruptOnDamage?: boolean;
+  parallel: readonly RoutineTrack[];
+}
+
 export type BehaviorGuard = { condition: BehaviorCondition } | { event: typeof behaviorEvents[number] };
 export type Behavior =
   | { selector: readonly Behavior[] }
   | { sequence: readonly [...BehaviorGuard[], Behavior] }
-  | { action: typeof weightKeys[number] };
+  | { action: typeof weightKeys[number] }
+  | { routine: Routine };
 
 export interface SkillOption {
   id: string;
@@ -341,6 +357,27 @@ function validateRules(rules: readonly Rule[], path: string) {
   }
 }
 
+function validateRoutine(routine: Routine, path: string) {
+  mapping(routine, path, ["interruptOnDamage", "parallel"]);
+  if (routine.interruptOnDamage !== undefined)
+    check(typeof routine.interruptOnDamage === "boolean", path + ".interruptOnDamage", "expected boolean");
+  const tracks = list(routine.parallel, path + ".parallel");
+  check(tracks.length >= 1 && tracks.length <= 4, path + ".parallel", "expected 1 to 4 tracks");
+  for (const [i, track] of tracks.entries()) {
+    const at = path + ".parallel[" + i + "]";
+    mapping(track, at, ["repeat", "steps"]);
+    range(track.repeat, at + ".repeat", 1, 16, true);
+    const steps = list(track.steps, at + ".steps");
+    check(steps.length >= 1 && steps.length <= 16, at + ".steps", "expected 1 to 16 steps");
+    for (const [j, step] of steps.entries()) {
+      const p = at + ".steps[" + j + "]";
+      mapping(step, p, ["action", "delayTicks"]);
+      check(weightKeys.includes(step.action), p + ".action", "unknown action");
+      range(step.delayTicks, p + ".delayTicks", 0, 1200, true);
+    }
+  }
+}
+
 function validateBehavior(root: Behavior, path: string) {
   let count = 0;
   function visit(node: Behavior | BehaviorGuard, p: string, depth: number, guard: boolean) {
@@ -349,9 +386,11 @@ function validateBehavior(root: Behavior, path: string) {
     mapping(node, p);
     check(Object.keys(node).length === 1, p, "expected exactly one behavior node key");
     const key = Object.keys(node)[0];
-    check((guard ? ["event", "condition"] : ["selector", "sequence", "action"]).includes(key), p + "." + key,
-      guard ? "expected condition or event" : "expected selector, sequence or action");
-    if ("action" in node) {
+    check((guard ? ["event", "condition"] : ["selector", "sequence", "action", "routine"]).includes(key), p + "." + key,
+      guard ? "expected condition or event" : "expected selector, sequence, action or routine");
+    if ("routine" in node) {
+      validateRoutine(node.routine, p + ".routine");
+    } else if ("action" in node) {
       check(weightKeys.includes(node.action), p + ".action", "unknown action");
     } else if ("event" in node) {
       check(behaviorEvents.includes(node.event), p + ".event", "unknown event");

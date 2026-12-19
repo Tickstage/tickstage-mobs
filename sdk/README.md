@@ -130,7 +130,7 @@ const airAndWater = defineMobs({
 
 ## 反应式行为树
 
-在怪物模板设置可选的 `behavior`。每次决策从根节点重新评估，最多 64 个节点，根深度为 1，最大深度为 8。树没有选出可执行动作时，沿用原有评分结果。省略 `behavior` 可继续只用评分决策。
+在怪物模板设置可选的 `behavior`。没有正在执行的 routine 时，每次决策从根节点重新评估。行为树最多 64 个节点，根深度为 1，最大深度为 8。树没有选出可执行动作时，沿用原有评分结果。省略 `behavior` 可继续只用评分决策。
 
 ```ts
 import type { Behavior } from "./index.ts";
@@ -150,10 +150,10 @@ const behavior: Behavior = {
 };
 ```
 
-每个节点只能有一个键。根节点可用 `selector`、`sequence` 或 `action`。
+每个节点只能有一个键。根节点可用 `selector`、`sequence`、`action` 或 `routine`。
 
 - `selector` 为非空列表，按顺序尝试分支，选择第一个可执行动作。每个分支与根节点采用相同规则。
-- `sequence` 为非空列表，最后一项是动作或子树，之前各项只能是 `condition` 或 `event`，全部通过才会尝试最后一项。
+- `sequence` 为非空列表，最后一项是动作、routine 或子树，之前各项只能是 `condition` 或 `event`，全部通过才会尝试最后一项。
 - `condition` 包含 `field`、`op` 和有限数值 `value`。字段支持生命比例 `health`、目标距离 `distance`、战斗时长 `combatTicks`，也可以读取 `mob.*`、`combat.*`、`phase.*` 变量。变量名以小写字母开头，可包含小写字母、数字、点、下划线和连字符，最多 48 个字符。比较符 `lt`、`le`、`eq`、`ne`、`ge`、`gt` 分别代表小于、小于等于、等于、不等于、大于等于、大于。
 - `event` 可选 `engage`、`damaged`、`phaseChange`、`targetChange` 或 `released`。
 - `action` 可选 `melee`、`cast`、`approach`、`retreat` 或 `wait`。攻击和移动仍需满足当前距离、冷却等条件。上例要让后撤生效，模板需设置大于 0 的 `keepDistance`，且目标进入该距离。
@@ -379,3 +379,31 @@ const catalog = defineMobs({
 在 (0.5, -60, 0.5) 周围分布 64 个固定点，点名从 battle_0 到 battle_63，激活半径 48 格，刷新间隔 72000 tick。半径 14 格的内圈有 32 个近战单位，基础伤害为 1。半径 18 格的外圈有 32 个远程单位，保持距离为 6 格，绕行半径为 10 格，技能射程 20 格，最小施放间隔 30 tick。两组的警戒距离均为 24 格，归位半径均为 36 格。
 
 站在中心激活刷怪点，用 `/tmobs performance` 确认活跃数量，分别检查近战和远程实例的 `/tmobs trace <uuid>`，确认发生移动、攻击与施法后再采集数据。示例使用默认预算，可在同一场景中调整预算并对照调度表现。
+
+## 多轨动作编排
+
+行为树中允许填写 `action` 的位置也可以填写 `routine`，包括根节点、选择器分支和序列末项。下例在进入战斗时启动两个独立计时的轨道。
+
+```ts
+import type { Behavior } from "./index.ts";
+
+const behavior: Behavior = {
+  sequence: [
+    { event: "engage" },
+    { routine: {
+      interruptOnDamage: true,
+      parallel: [
+        { repeat: 2, steps: [{ delayTicks: 20, action: "approach" }] },
+        { steps: [{ delayTicks: 30, action: "wait" }] },
+      ],
+    } },
+  ],
+};
+```
+
+- `interruptOnDamage` 默认 true，控制受伤时是否中断编排。
+- `parallel` 必填，包含 1 到 4 个轨道。每个轨道的 `repeat` 是 1 到 16 的整数，默认 1，表示整组步骤执行的总次数。
+- 每个轨道的 `steps` 必填，包含 1 到 16 项。步骤必须给出 `action`，可选 melee、cast、approach、retreat 或 wait。`delayTicks` 是 0 到 1200 的整数，默认 0。
+- 每个轨道从启动时或本轨上一步行动时开始计时。轨道同时计时，决策按轮转顺序最多选择一个合法动作。未到期时等待，不可用的动作跳过。
+
+运行 `node sdk/routine.ts ./routine-output` 生成 80 点生命的 patrol 模板。进战后若目标始终在近战范围外且没有受到伤害，第一轨在等待 20 tick 后请求接近，第二轨在等待 30 tick 后请求等待。第一轨第二次请求接近的时间从本轨第一次行动起再计算 20 tick。实际执行时点由服务器决策频率和动作可用性决定。

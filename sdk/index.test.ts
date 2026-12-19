@@ -860,3 +860,67 @@ test("battle fixture mixes 32 melee and 32 ranged mobs on separate rings with di
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("routine runs in action positions and preserves independent track settings", () => {
+  const steps = Array.from({ length: 16 }, () => ({ action: "wait" as const, delayTicks: 1200 }));
+  const routine = { interruptOnDamage: false, parallel: [
+    { repeat: 16, steps },
+    { repeat: 1, steps: [{ delayTicks: 0, action: "approach" }] },
+    { steps: [{ action: "melee" }, { action: "cast" }] },
+    { steps: [{ action: "retreat" }] },
+  ] } as const;
+  const yaml = mobsYaml({ mobs: {
+    root: { entity: "HUSK", behavior: { routine } },
+    nested: { extends: "root", behavior: { selector: [
+      { sequence: [{ event: "damaged" }, { routine }] },
+      { routine: { parallel: [{ steps: [{ action: "wait" }] }] } },
+    ] } },
+  } });
+  assert.equal(yaml.match(/"routine":/g)?.length, 3);
+  assert.equal(yaml.match(/"interruptOnDamage": false/g)?.length, 2);
+  assert.equal(yaml.match(/"delayTicks": 1200/g)?.length, 32);
+  assert.match(yaml, /"delayTicks": 0/);
+  rejectMob({ behavior: { sequence: [{ routine }, { action: "wait" }] } }, "behavior.sequence[0].routine");
+  rejectMob({ behavior: { action: "wait", routine } }, "behavior");
+});
+
+test("routine rejects missing lists, excessive tracks or steps, and malformed actions", () => {
+  const step = { delayTicks: 5, action: "wait" };
+  const track = { steps: [step] };
+  const reject = (routine: unknown, path: string) =>
+    rejectMob({ behavior: { routine } }, "behavior.routine" + path);
+  reject([], "");
+  reject({}, ".parallel");
+  for (const parallel of [[], false, Array(5).fill(track)]) reject({ parallel }, ".parallel");
+  reject({ parallel: [track], interruptOnDamage: "true" }, ".interruptOnDamage");
+  reject({ parallel: [track], other: 1 }, ".other");
+  reject({ parallel: [{}] }, ".parallel[0].steps");
+  for (const steps of [[], 1, Array(17).fill(step)]) reject({ parallel: [{ steps }] }, ".parallel[0].steps");
+  for (const repeat of [0, 17, 1.5, Infinity, "2"]) reject({ parallel: [{ ...track, repeat }] }, ".parallel[0].repeat");
+  reject({ parallel: [{ ...track, extra: true }] }, ".parallel[0].extra");
+  for (const delayTicks of [-1, 1201, NaN, "20", 0.5])
+    reject({ parallel: [{ steps: [{ ...step, delayTicks }] }] }, ".parallel[0].steps[0].delayTicks");
+  for (const action of ["attack", {}, 1, undefined])
+    reject({ parallel: [{ steps: [{ action }] }] }, ".parallel[0].steps[0].action");
+  reject({ parallel: [{ steps: [{}] }] }, ".parallel[0].steps[0].action");
+  reject({ parallel: [{ steps: [{ ...step, event: "pulse" }] }] }, ".parallel[0].steps[0].event");
+});
+
+test("patrol fixture starts two timed tracks on engagement without overwriting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-routine-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("routine.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"patrol":\s+"entity": "HUSK"\s+"health": 80/);
+    assert.match(yaml, /"sequence":\s+-\s+"event": "engage"\s+-\s+"routine":\s+"interruptOnDamage": true/);
+    assert.match(yaml, /"parallel":\s+-\s+"repeat": 2\s+"steps":\s+-\s+"delayTicks": 20\s+"action": "approach"/);
+    assert.match(yaml, /"steps":\s+-\s+"delayTicks": 30\s+"action": "wait"/);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

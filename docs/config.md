@@ -289,7 +289,7 @@ mobs:
 
 ## 反应式行为树
 
-在模板内添加 `behavior` 可以优先处理特定情况。每次可决策且能看见当前目标时，从根重新判断。树没有选中合法动作时，使用原来的评分结果。树不会越过归位、视线、技能冷却等限制。
+在模板内添加 `behavior` 可以优先处理特定情况。没有正在执行的多步编排时，每次可决策且能看见当前目标都会从根重新判断。树没有选中合法动作时，使用原来的评分结果。树不会越过归位、视线、技能冷却等限制。
 
 下例在受伤且生命降至 40% 或更低时，优先尝试后撤。目标不在后撤距离内时，继续检查下一个分支。第二个分支要求距离不超过 2 格且近战可用。
 
@@ -309,7 +309,7 @@ mobs:
             - action: melee
 ```
 
-每个节点只能有一个键。根深度为 1，最多 8 层、总计 64 个节点。根节点可用 `selector`、`sequence` 或 `action`。
+每个节点只能有一个键。根深度为 1，最多 8 层、总计 64 个节点。根节点可用 `selector`、`sequence`、`action` 或 `routine`。
 
 | 节点 | 规则 |
 |---|---|
@@ -317,11 +317,44 @@ mobs:
 | sequence | 非空列表。最后一项遵循根节点语法，前面只能是 condition 或 event，全部通过才尝试最后一项 |
 | condition | 必须填写 field、op 和有限数值 value |
 | event | 可选 engage（开战）、damaged（受伤）、phaseChange（转阶段）、targetChange（获得或切换目标）、released（技能确认释放） |
+| routine | 多步动作编排，可放在允许使用 action 的位置。整个编排算一个树节点 |
 | action | 可选 melee、cast、approach、retreat、wait。前四项要求对应候选分数大于 0。显式 wait 会停下，不触发侧移 |
 
 `field` 支持 `health`（自身生命比例）、`distance`（目标距离，单位格）、`combatTicks`（本轮交战经过的 tick 数）以及 `mob.变量名`、`combat.变量名`、`phase.变量名`。变量名须以小写英文字母开头，后续可用小写英文字母、数字、下划线、点或连字符，最长 48 个字符。未写入的变量按 0 读取。`op` 支持 lt、le、eq、ne、ge、gt，依次表示小于、小于等于、等于、不等于、大于等于和大于。
 
 每轮决策间的同名事件合并为一次。跳过行为树时也会清空本轮事件。通过 `/tmobs trace <uuid>` 查看本次动作来源 `source`、匹配次数 `treeMatches` 和最近匹配 `lastTree`。
+
+### 多步动作编排
+
+`routine` 让怪物在多次决策间保留各条轨道的执行进度。可以单独作为根节点，或放在选择器分支和序列末尾。下例在开战时启动两条轨道。第一条立即尝试接近，第二条在 10 tick 后尝试近战，随后间隔 10 tick 再尝试一次。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    behavior:
+      sequence:
+        - event: engage
+        - routine:
+            interruptOnDamage: true
+            parallel:
+              - steps:
+                  - action: approach
+              - repeat: 2
+                steps:
+                  - {delayTicks: 10, action: melee}
+```
+
+| 字段 | 约束与用途 |
+|---|---|
+| interruptOnDamage | 布尔值，默认 true。受到伤害时中断当前编排 |
+| parallel | 必填，含 1–4 条独立计时的轨道 |
+| repeat | 每条轨道完整执行的次数，整数 1–16，默认 1 |
+| steps | 每条轨道必填，含 1–16 个按顺序执行的步骤 |
+| delayTicks | 每一步开始前的延迟，整数 0–1200 tick，默认 0 |
+| action | 每一步必填，支持 melee、cast、approach、retreat、wait |
+
+每条轨道首步从编排启动时开始计时，后续步骤从该轨道上一步开始计算延迟。多条轨道同时到期时轮流检查，每次决策最多选择一个合法动作。未到执行时间则等待，已到期但当前无法执行的步骤会跳过。0 延迟也不会在同一次决策中执行多个动作。实际动作时间受决策间隔与全服预算影响。
 
 ## 战斗事件与变量
 

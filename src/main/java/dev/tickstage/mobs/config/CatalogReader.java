@@ -338,6 +338,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             };
             return switch (key) {
                 case "action" -> new BehaviorTree.Action(row.choice(key, ACTIONS));
+                case "routine" -> routine(row.child(key));
                 case "selector", "sequence" -> {
                     boolean sequence = key.equals("sequence");
                     var entries = row.rows(key);
@@ -348,8 +349,23 @@ record CatalogReader(String path, Map<?, ?> values) {
                     }
                     yield sequence ? new BehaviorTree.Sequence(children) : new BehaviorTree.Selector(children);
                 }
-                default -> throw row.bad(key, "expected action, selector or sequence");
+                default -> throw row.bad(key, "expected action, routine, selector or sequence");
             };
+        }
+
+        private BehaviorTree.Routine routine(CatalogReader row) {
+            row.keys("interruptOnDamage", "parallel");
+            var tracks = new ArrayList<BehaviorTree.Track>();
+            for (var track : row.boundedRows("parallel", 4)) {
+                track.keys("repeat", "steps");
+                var steps = new ArrayList<BehaviorTree.Step>();
+                for (var step : track.boundedRows("steps", 16)) {
+                    step.keys("delayTicks", "action");
+                    steps.add(new BehaviorTree.Step(step.integer("delayTicks", 0, 0, 1200), step.choice("action", ACTIONS)));
+                }
+                tracks.add(new BehaviorTree.Track(track.integer("repeat", 1, 1, 16), steps));
+            }
+            return new BehaviorTree.Routine(tracks, !row.values.containsKey("interruptOnDamage") || row.flag("interruptOnDamage"));
         }
     }
 

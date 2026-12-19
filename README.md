@@ -1,0 +1,39 @@
+# Tickstage Mobs
+
+为 Paper 服务器提供可配置的地面怪物、仇恨决策、首领阶段和刷怪点。一个插件即可运行。需要高级施法时可选装 [Tickstage Skill](https://github.com/kzheart/tickstage-skill)。
+
+当前为 0.1.0 开发预览，目标环境是 Paper 1.21.11、Java 21。默认模板不会自动刷怪。请先在测试服验证。
+
+## 快速开始
+
+1. 使用 JDK 21 和 Maven 3.9 执行 `mvn package`，将 `target/TickstageMobs.jar` 放入服务器 plugins 目录后启动。
+2. 在游戏中以管理员身份执行 `/tmobs validate`。用 `/tmobs spawn guard` 在脚下生成一个临时守卫。生存或冒险模式的玩家会成为攻击目标。
+3. 运行 `/tmobs list` 复制实例 UUID。用 `/tmobs trace <uuid>` 查看候选动作、评分、仇恨和执行次数。用 `/tmobs remove <uuid>` 回收。
+4. 编辑 `plugins/TickstageMobs/mobs.yml`，校验后执行 `/tmobs reload`。重载失败保留上一份配置，已有怪物继续使用出生时的定义。
+
+## 作者与开发者
+
+- [配置字段与刷怪点](docs/config.md) · [默认模板](src/main/resources/mobs.yml)
+- [可选 Skill 接入](docs/skill.md) · [TypeScript SDK](sdk/README.md)
+- [离线决策回放与压测](docs/replay.md) · [实服验收记录](docs/acceptance.md)
+- [公开服务](src/main/java/dev/tickstage/mobs/MobsApi.java) · [生命周期事件](src/main/java/dev/tickstage/mobs/MobLifecycleEvent.java)
+
+| 权限 | 子命令 |
+|---|---|
+| tickstage.mobs.inspect | list、validate、performance、inspect、trace |
+| tickstage.mobs.manage | 包含查看权限，另有 spawn、summon、reset、remove、reload |
+
+权限默认仅给 OP。控制台生成用 `tmobs spawn <模板> <世界> <x> <y> <z>`，只接受已加载位置。用 `tmobs summon <父实体 UUID> <模板>` 在父实体位置生成随从。每个父实体最多 8 个直接子实体，最大深度 3。父实体脱战、死亡、卸载、重置或移除时回收后代。全服最多 512 个受管实例，这是保护上限，实际承载量取决于地图、寻路和战斗负载。
+
+第三方插件在主线程通过 Bukkit ServicesManager 加载 MobsApi。读写变量分为 MOB、COMBAT、PHASE 三个作用域，各自最多 64 个有限数值，写 0 删除。战斗和阶段变量会在对应边界清理。生命周期事件含只读快照，通常在下一刻派发，实体可能已经离场。按 UUID 操作前请查询实例。不要把 Mobs 类打入调用方的 JAR。
+
+## 当前边界
+
+- 仅接管本插件生成的实体。支持五种地面实体，使用 Paper 寻路和固定候选评分。每 5 tick 决策一次，目标是可攻击的玩家。阵营用于分享仇恨。
+- 每阶段可配一个 Skill，实体目标、脚下地面和自身三种模式。依赖不可用的模板无法生成。普通近战不需要 Skill。施法被受理不保证命中或扣血。
+- 实例不跨区块卸载或服务器重启持久化。掉落替换原版物品和经验。仅支持独立概率掉落，尚无贡献分配、经济结算或跨重启保底。
+- 暂未提供通用行为树、自由飞行、模型适配、复杂团体战术或 Studio 图形编辑器。
+
+## 开源许可
+
+本仓库代码采用 **MIT OR Apache-2.0** 双许可，可任选 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。第三方依赖保留各自许可。

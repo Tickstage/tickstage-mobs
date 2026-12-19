@@ -1,0 +1,16 @@
+name: TickstageMobs
+main: dev.tickstage.mobs.MobsPlugin
+version: 0.1.0-SNAPSHOT
+api-version: '1.21.11'
+softdepend: [TickstageSkill]
+commands:
+  tmobs:
+    description: Manage Tickstage mobs
+    permission: tickstage.mobs.inspect
+permissions:
+  tickstage.mobs.inspect:
+    default: op
+  tickstage.mobs.manage:
+    default: op
+    children:
+      tickstage.mobs.inspect: true

@@ -37,7 +37,13 @@ final class Commands implements TabExecutor {
                             args.length == 4 ? Integer.parseInt(args[3]) : 0));
                 }
                 case "tune" -> sender.sendMessage(plugin.tune(args));
-                case "performance" -> sender.sendMessage(plugin.performance());
+                case "performance" -> {
+                    if (args.length == 2 && args[1].equals("reset")) {
+                        if (!sender.hasPermission("tickstage.mobs.manage")) throw new IllegalArgumentException("Missing tickstage.mobs.manage");
+                        plugin.resetStats();
+                    } else if (args.length != 1) throw new IllegalArgumentException("/tmobs performance [reset]");
+                    sender.sendMessage(plugin.performance());
+                }
                 case "summon" -> {
                     if (args.length != 3) throw new IllegalArgumentException("/tmobs summon <owner> <template>");
                     UUID owner = UUID.fromString(args[1]);

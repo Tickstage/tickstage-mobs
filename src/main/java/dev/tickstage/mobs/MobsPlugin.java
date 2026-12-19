@@ -29,7 +29,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final SquadBoard board = new SquadBoard();
     private final Summons summons = new Summons();
     private final Queue<MobLifecycleEvent> events = new ArrayDeque<>();
-    private final long[] recent = new long[400];
+    private PulseStats stats = new PulseStats();
+    private long picking, creation;
     private final Map<UUID,Actor> actors = new LinkedHashMap<>();
     private final Set<UUID> pendingCleanup = new LinkedHashSet<>();
     private final Map<Encounter.Key, Encounter> fights = new LinkedHashMap<>();
@@ -42,7 +43,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private long replacements;
     private SkillBridge skills;
     private Captures captures;
-    private long tick, decisions, peakMicros;
+    private long tick, decisions;
     private int lastBatch, peakBatch, waiting;
     private long countStops, timeStops, delayed, maxDelay;
     private final DecisionBudget<Actor> budget = new DecisionBudget<>(Actor::id);
@@ -237,9 +238,13 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private boolean trySpawn(SpawnPoint point) {
         try {
+            long began = System.nanoTime();
             var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, catalog.mobs().get(point.mob()), ThreadLocalRandom.current());
+            long selected = System.nanoTime();
+            picking += selected - began;
             if (at == null) return false;
-            create(point.mob(), at, point.id());
+            try { create(point.mob(), at, point.id()); }
+            finally { creation += System.nanoTime() - selected; }
             return true;
         } catch (IllegalArgumentException ex) {
             return false;
@@ -283,11 +288,14 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             if (group.wiped(tick, actors)) resetGroup(group);
         }
         for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
+        long prepared = System.nanoTime();
+        picking = creation = 0;
         if (!catalog.spawns().isEmpty() && actors.size() < LIMIT) {
             spawns.tick(tick, this::active,
                     point -> population.getOrDefault(point.id(), 0),
                     this::trySpawn);
         }
+        long spawned = System.nanoTime();
         lastBatch = 0;
         List<Location> players = actors.isEmpty() ? List.of() :
                 getServer().getOnlinePlayers().stream().filter(Actor::eligible).map(Player::getLocation).toList();
@@ -296,6 +304,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             if (actor.ready(tick, players)) due.add(actor);
         }
         var limits = catalog.budget();
+        long ready = System.nanoTime();
         var result = budget.run(due, limits.maxDecisions(), limits.maxMicros() * 1000L, actor -> {
             if (actors.get(actor.id()) != actor) return;
             try {
@@ -342,9 +351,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (result.countLimited()) countStops++;
         if (result.timeLimited()) timeStops++;
         peakBatch = Math.max(peakBatch, lastBatch);
-        long micros = (System.nanoTime() - start) / 1000;
-        recent[(int)((tick - 1) % recent.length)] = micros;
-        peakMicros = Math.max(peakMicros, micros);
+        stats.record(tick, start, prepared, spawned, ready, System.nanoTime(), picking, creation,
+                due.size(), lastBatch, limits.maxMicros());
     }
 
     private void spawnGuard(Actor owner) {
@@ -418,10 +426,13 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     Collection<Actor> live() { return List.copyOf(actors.values()); }
+    void resetStats() {
+        stats = new PulseStats();
+        peakBatch = lastBatch = 0;
+        decisions = delayed = maxDelay = countStops = timeStops = 0;
+    }
+
     String performance() {
-        long[] sample = Arrays.copyOf(recent, (int) Math.min(tick, recent.length));
-        Arrays.sort(sample);
-        long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
         int busy = 0, idle = 0, sleeping = 0;
         for (Actor actor : actors.values()) switch (actor.cadence.tier()) {
             case ACTIVE -> busy++;
@@ -435,7 +446,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             releases += a.releases;
         }
         return "tick=" + tick + " busy=" + busy + " idle=" + idle + " sleeping=" + sleeping
-                + " batch=" + lastBatch + " peakBatch=" + peakBatch + " p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
+                + " batch=" + lastBatch + " peakBatch=" + peakBatch + " " + stats.report()
+                + " active=" + actors.size() + " decisions=" + decisions
+                + " budget=" + catalog.budget().maxDecisions() + "/" + catalog.budget().maxMicros()
                 + " waiting=" + waiting + " delayed=" + delayed + " maxDelayTicks=" + maxDelay
                 + " countStops=" + countStops + " timeStops=" + timeStops
                 + " attacks=" + attempts + " casts=" + casts + " releases=" + releases

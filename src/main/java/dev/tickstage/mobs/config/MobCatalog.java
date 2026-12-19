@@ -49,7 +49,6 @@ public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> 
         }
     }
 
-    /** Additional Paper registry checks. Call on the main thread before publishing a new catalog. */
     public void validateItems() throws InvalidConfigurationException {
         validateItems(material -> material.isItem() ? material.getMaxStackSize() : 0);
     }

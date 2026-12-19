@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.config;
 
-/** Optional attack timing and lifecycle effects. Durations are expressed in server ticks. */
 public record CombatSpec(int windupTicks, int recoveryTicks, boolean spawnEffect, boolean deathEffect) {
     public static final CombatSpec DEFAULT = new CombatSpec(0, 0, false, false);
 

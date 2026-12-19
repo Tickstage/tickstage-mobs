@@ -1,4 +1,3 @@
-/* Offline editor. The SDK is the single schema and YAML serializer. */
 function mountEditor(root) {
   const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON", "BLAZE", "GUARDIAN", "DROWNED"];
   const events = { engage: "进入战斗", damaged: "受到伤害", phaseChange: "阶段变化",
@@ -285,7 +284,6 @@ function mountEditor(root) {
         if (wraps && (depth >= 8 || total - count(node) + 2 > 64)) option.disabled = true;
       }
       type.addEventListener("change", () => change(() => {
-        // Wrap existing leaves when turning them into a branch.
         const child = kind === "action" || kind === "routine" ? node : { action: "melee" };
         switch (type.value) {
           case "selector": replace({ selector: [child] }); break;

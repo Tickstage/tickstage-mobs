@@ -7,7 +7,6 @@ import dev.tickstage.mobs.ai.RoutineRunner;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Coalesce inputs arriving between decisions. Never replay an old event on a later target. */
 final class Reaction {
     private final BehaviorTree tree;
     private final EventRules rules;

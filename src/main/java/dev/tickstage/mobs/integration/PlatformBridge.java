@@ -10,7 +10,6 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
-/** Main-thread optional integrations. Call only for explicitly enabled features. */
 public final class PlatformBridge {
     interface Host {
         Object enabled(String name);
@@ -56,7 +55,6 @@ public final class PlatformBridge {
 
     private record Economy(Object provider, Method deposit, Method success) {}
 
-    // Resolve the active service for every transaction. Never retain a retired provider.
     private Economy economy() throws ReflectiveOperationException {
         Object vault = host.enabled("Vault");
         if (vault == null) {
@@ -73,7 +71,6 @@ public final class PlatformBridge {
         return new Economy(provider, deposit, deposit.getReturnType().getMethod("transactionSuccess"));
     }
 
-    /** False includes unknown transaction outcomes. Never retry a failed or ambiguous deposit. */
     public boolean deposit(Player player, double amount) {
         if (player == null || !Double.isFinite(amount) || amount <= 0 || depositing) {
             diagnostic = depositing ? "DEPOSIT_BUSY" : "INVALID_DEPOSIT";

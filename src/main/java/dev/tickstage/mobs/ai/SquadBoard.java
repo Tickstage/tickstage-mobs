@@ -6,19 +6,16 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-/** Main-thread focus orders. The observer must supply its own current, eligible visible targets. */
 public final class SquadBoard {
     private record Order(long tick, UUID world, String faction, String squad, UUID target,
                          double x, double y, double z, int ttlTicks) {
         boolean expired(long now) {
-            // Subtraction avoids overflowing an absolute expiry near Long.MAX_VALUE.
             return now - tick >= ttlTicks;
         }
     }
 
     private final Map<UUID, Order> orders = new HashMap<>();
 
-    /** Replaces this leader's previous order, even if its squad or world changed. */
     public void publish(long tick, UUID world, String faction, String squad, UUID leader, UUID target,
                         double x, double y, double z, int ttlTicks) {
         validate(tick, world, faction, squad, x, y, z);
@@ -28,7 +25,6 @@ public final class SquadBoard {
         orders.put(leader, new Order(tick, world, faction, squad, target, x, y, z, ttlTicks));
     }
 
-    /** Nearest eligible leader, with stable UUID tie-breaking. Null leaves local targeting in charge. */
     public UUID focus(long tick, UUID world, String faction, String squad, double x, double y, double z,
                       double radius, Set<UUID> visible) {
         validate(tick, world, faction, squad, x, y, z);
@@ -60,7 +56,6 @@ public final class SquadBoard {
         orders.values().removeIf(order -> order.expired(tick));
     }
 
-    /** Stored orders, including expired entries until the next explicit sweep. */
     public int size() { return orders.size(); }
 
     private static void validate(long tick, UUID world, String faction, String squad,

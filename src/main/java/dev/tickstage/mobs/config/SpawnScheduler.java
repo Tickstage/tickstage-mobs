@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
-/** Tick-thread only. The host counts live entities by point ID, including pre-reload survivors. */
 public final class SpawnScheduler {
     private static final int MAX_CHECKS = 64;
     private static final int MAX_ATTEMPTS = 8;
@@ -24,7 +23,6 @@ public final class SpawnScheduler {
     private int cursor;
     private long lastTick = -1;
 
-    /** Keep deadlines for existing IDs so reloading cannot bypass respawn delays. */
     public void reload(Map<String, SpawnPoint> updated) {
         points = List.copyOf(updated.values());
         timers.keySet().retainAll(updated.keySet());
@@ -56,11 +54,6 @@ public final class SpawnScheduler {
         if (now < 0 || now < lastTick) throw new IllegalArgumentException("expected monotonic server ticks");
     }
 
-    /**
-     * A wave fills at most the slots available when it starts. Budget exhaustion defers
-     * unfinished work. A failed attempt preserves the remainder and backs off for 20 ticks.
-     * The normal cooldown starts when the last admitted member spawns.
-     */
     public int tick(long now, Predicate<SpawnPoint> active, ToIntFunction<SpawnPoint> alive,
                     Predicate<SpawnPoint> spawn) {
         checkTime(now);
@@ -84,7 +77,6 @@ public final class SpawnScheduler {
             int pending = Math.min(wave, point.limit() - count);
             while (pending > 0 && attempts < MAX_ATTEMPTS && snapshot == points) {
                 attempts++;
-                // Install the retry before invoking code that can throw or reload the catalog.
                 Timer retry = new Timer(now, RETRY_TICKS, pending);
                 timers.put(id, retry);
                 if (!spawn.test(point)) break;

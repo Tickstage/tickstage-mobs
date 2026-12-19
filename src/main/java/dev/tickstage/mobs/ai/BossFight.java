@@ -6,7 +6,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-/** Main-thread state for one world-local boss pool. The host owns entity health and final death. */
 public final class BossFight {
     private final Set<UUID> members = new LinkedHashSet<>();
     private Set<UUID> snapshot = Set.of();
@@ -23,7 +22,6 @@ public final class BossFight {
         if (members.remove(id)) snapshot = null;
     }
 
-    /** Stable join order, safe to iterate even if a death callback removes other members. */
     public Set<UUID> members() {
         if (snapshot == null) snapshot = Collections.unmodifiableSet(new LinkedHashSet<>(members));
         return snapshot;
@@ -38,12 +36,10 @@ public final class BossFight {
         if (!active()) started = tick;
     }
 
-    /** Deduct only effective health damage after mitigation and the victim's shield. */
     public void damage(long tick, double finalDamage, double victimMaxHealth) {
         if (!Double.isFinite(finalDamage) || finalDamage <= 0
                 || !Double.isFinite(victimMaxHealth) || victimMaxHealth <= 0 || spent >= 1) return;
         engage(tick);
-        // Compensate repeated small hits so ten equal tenths do not leave a phantom survivor.
         double loss = Math.min(1, finalDamage / victimMaxHealth) - rounding;
         double next = spent + loss;
         rounding = (next - spent) - loss;
@@ -54,7 +50,6 @@ public final class BossFight {
         return active() && enrageTicks > 0 && tick - started >= enrageTicks;
     }
 
-    /** Call once per observation with presence aggregated across the entire pool. */
     public boolean shouldReset(long tick, boolean eligiblePresent, int wipeTicks) {
         if (!active() || eligiblePresent || wipeTicks <= 0) {
             absentSince = -1;

@@ -7,7 +7,6 @@ import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.UUID;
 
-/** One mob's control effects and melee timing, measured on the host's absolute tick clock. */
 public final class CombatControl {
     private static final List<String> KINDS = List.of("stun", "root", "silence", "unstoppable");
 
@@ -26,7 +25,6 @@ public final class CombatControl {
     private Window windup;
     private Window recovery;
 
-    /** Accepted reapplications keep the later expiry; immunity rejects rather than queues control. */
     public boolean apply(String kind, int ticks, long now) {
         if (kind == null || !KINDS.contains(kind) || ticks < 1 || ticks > 1200 || now < 0) return false;
         if (kind.equals("unstoppable")) {
@@ -66,7 +64,6 @@ public final class CombatControl {
 
     public UUID pending() { return target; }
 
-    /** A ready attack remains pending until the host rechecks legality and interrupts or recovers. */
     public boolean due(long now) {
         return windup != null && now >= windup.start && now - windup.start >= windup.ticks;
     }

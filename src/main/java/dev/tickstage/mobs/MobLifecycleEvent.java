@@ -3,7 +3,6 @@ package dev.tickstage.mobs;
 import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 
-/** Read-only observation delivered on the next server tick. The actor may already be gone. */
 public final class MobLifecycleEvent extends Event {
     private static final HandlerList HANDLERS = new HandlerList();
     public enum Kind { SPAWN, ENGAGE, TARGET, PHASE, DISENGAGE, RESET, DEATH, REMOVE, UNLOAD }

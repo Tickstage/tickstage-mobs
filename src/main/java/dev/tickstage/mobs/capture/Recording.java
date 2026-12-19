@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Objects;
 import static java.nio.file.StandardOpenOption.WRITE;
 
-/** Bounded observation log. No live actor, world, or server references cross the worker boundary. */
 public final class Recording {
     private static final int LIMIT = 1200;
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
@@ -33,7 +32,6 @@ public final class Recording {
         this.startTick = startTick;
     }
 
-    /** Drop invalid, late or excess samples rather than letting observation interrupt simulation. */
     public synchronized void add(long now, double x, double y, double z, double health, String state,
                                  String phase, String action, String tier, String target,
                                  Double targetX, Double targetZ, String trace) {
@@ -51,7 +49,6 @@ public final class Recording {
             targetX = null;
             targetZ = null;
         }
-        // A terminal callback can follow a decision in the same tick.
         if (!frames.isEmpty() && frames.getLast().tick == tick) frames.removeLast();
         if (targetX == null || targetY == null || !Double.isFinite(targetY)) targetY = null;
         frames.add(new Frame(tick, x, y, z, health, state, phase, action, tier, target, targetX, targetY, targetZ, routine, trace));
@@ -60,7 +57,6 @@ public final class Recording {
     public synchronized int size() { return frames.size(); }
     public synchronized boolean full() { return frames.size() == LIMIT; }
 
-    /** Copy the frame references under the lock. Serialize the immutable snapshot outside it. */
     public String json() {
         List<Frame> snapshot;
         synchronized (this) {
@@ -69,7 +65,6 @@ public final class Recording {
         return JSON.toJson(new Replay("tickstage.mobs.replay.v1", template, maxHealth, snapshot));
     }
 
-    /** Publish only a complete JSON file. Filenames never include template or player input. */
     public Path save(Path directory) throws IOException {
         String payload = json();
         Files.createDirectories(directory);

@@ -110,7 +110,6 @@ final class Actor {
                 .replace("{elite}", traits.elite() ? "★" : "");
     }
 
-    // Probe each actor once in five ticks, using only current player coordinates.
     boolean ready(long tick, List<Location> players) {
         if (cadence.due(tick)) return true;
         if (tick % 5 != lane || cadence.tier() == dev.tickstage.mobs.ai.Cadence.Tier.ACTIVE) return false;
@@ -283,7 +282,6 @@ final class Actor {
         else stop();
     }
 
-    // False requests safe retirement, never a forced chunk load or an unverified teleport.
     boolean step(long tick, Extensions hooks, Map<UUID, Actor> actors) {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
@@ -440,7 +438,6 @@ final class Actor {
                 break;
             }
         }
-        // Revalidate before a world-changing attack or cast, including after plugin callbacks.
         if (visible && (control.pending() != null || last.action() == Brain.Action.MELEE || last.action() == Brain.Action.CAST))
             visible = mob.hasLineOfSight(target);
         if (visible) lastSeen = target.getLocation();
@@ -467,7 +464,6 @@ final class Actor {
             return true;
         }
         if (!visible) {
-            // The current location of an occluded target must never become a waypoint.
             if (spec.movement().investigate() && lastSeen != null && lastSeen.isChunkLoaded()
                     && lastSeen.distance(home) <= spec.leash() && at.distanceSquared(lastSeen) > 2.25) {
                 navigation.toward("INVESTIGATE", lastSeen, speed, tick);

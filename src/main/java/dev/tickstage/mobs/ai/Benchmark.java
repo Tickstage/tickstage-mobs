@@ -7,10 +7,6 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.stream.IntStream;
 
-/**
- * Single-threaded wall time for batched Brain.step calls, with observations prepared in advance.
- * Excludes world queries, pathfinding, actual casts, rendering, network and the Paper scheduler.
- */
 public final class Benchmark {
     private Benchmark() {}
 
@@ -44,7 +40,6 @@ public final class Benchmark {
         Arrays.setAll(brains, i -> new Brain());
         long[] elapsed = new long[batches];
         long matches = 0;
-        // Count only the action observed at each step. No action is submitted to a world.
         for (int batch = 0; batch < warmup + batches; batch++) {
             int matched = 0;
             long start = System.nanoTime();

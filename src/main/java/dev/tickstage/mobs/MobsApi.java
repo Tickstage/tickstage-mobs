@@ -3,7 +3,6 @@ package dev.tickstage.mobs;
 import java.util.*;
 import org.bukkit.Location;
 
-/** Main-thread service. Handles are entity UUIDs, valid only for the lifetime of an instance. */
 public interface MobsApi {
     record Snapshot(UUID id, String template, String state, String phase, UUID target,
                     double health, long encounter, String action, String castResult) {}
@@ -20,7 +19,6 @@ public interface MobsApi {
     Optional<Snapshot> inspect(UUID id);
     boolean remove(UUID id);
     boolean reset(UUID id);
-    /** stun, root, silence, unstoppable (1..1200 ticks) or clear. */
     default boolean control(UUID id, String kind, int ticks) { return false; }
     boolean addThreat(UUID id, UUID player, double value);
 }

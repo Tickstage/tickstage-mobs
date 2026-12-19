@@ -4,7 +4,6 @@ import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
-/** Optional services registered with Bukkit. Called synchronously on the server thread. */
 public interface MobProviders {
     String id();
 
@@ -18,7 +17,6 @@ public interface MobProviders {
     }
 
     interface Items extends MobProviders {
-        /** Provider id is the namespace. Item creation must be side-effect free, including during validation. */
         ItemStack create(String namespacedId);
     }
 }

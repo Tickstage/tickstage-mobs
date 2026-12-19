@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** One combat's attribution. The caller supplies actual, capped player damage. */
 public final class Contribution {
     private final Map<UUID, BigDecimal> damage = new LinkedHashMap<>();
     private BigDecimal total = BigDecimal.ZERO;
@@ -20,7 +19,6 @@ public final class Contribution {
         total = total.add(value);
     }
 
-    /** First-hit order is stable for reward rolls. Neither aggregation nor division can overflow a double sum. */
     public Map<UUID, Double> shares() {
         var result = new LinkedHashMap<UUID, Double>();
         damage.forEach((id, amount) ->

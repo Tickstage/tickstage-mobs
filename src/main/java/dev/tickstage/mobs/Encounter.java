@@ -5,7 +5,6 @@ import dev.tickstage.mobs.reward.Contribution;
 import java.util.*;
 import org.bukkit.entity.Player;
 
-/** One encounter per world and explicit pool, or per independent boss instance. */
 final class Encounter {
     record Key(UUID world, String group) {}
     final Key key;
@@ -31,7 +30,6 @@ final class Encounter {
         applied.put(actor.id(), actor.mob.getHealth());
     }
 
-    // Sample actual health after Paper has resolved armor, absorption, cancellations and damage immunity.
     void reconcile(long tick, Map<UUID, Actor> actors) {
         Actor lastHit = null;
         for (UUID id : fight.members()) {

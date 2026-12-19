@@ -14,7 +14,6 @@ import java.util.random.RandomGenerator;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 
-/** Single server-thread writer. A qualifying roll counts once, regardless of stack size. */
 public final class PityStore {
     private static final String VERSION = "tickstage-pity-v1";
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_.-]*(?::[a-z][a-z0-9_.-]*)?");
@@ -57,7 +56,6 @@ public final class PityStore {
         return won;
     }
 
-    /** Parse fully before replacing the in-memory counters. A failed load blocks subsequent saves. */
     public void load() throws IOException {
         loaded = false;
         String source = read();

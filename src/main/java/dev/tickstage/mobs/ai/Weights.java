@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.ai;
 
-/** Combat-only multipliers. Zero disables a candidate, never a mandatory lifecycle action. */
 public record Weights(double melee, double cast, double approach, double retreat, double waitWeight) {
     public static final Weights DEFAULT = new Weights(1, 1, 1, 1, 1);
 

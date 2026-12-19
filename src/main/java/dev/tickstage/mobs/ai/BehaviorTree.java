@@ -5,7 +5,6 @@ import java.util.Set;
 import java.util.function.ToDoubleFunction;
 import java.util.function.Function;
 
-/** Immutable, reactive behavior tree. Each decision starts at the root. */
 public sealed interface BehaviorTree {
     record Selector(List<BehaviorTree> children) implements BehaviorTree {
         public Selector { children = List.copyOf(children); }
@@ -34,10 +33,6 @@ public sealed interface BehaviorTree {
         }
     }
 
-    /**
-     * Apply only to visible combat choices. Returning the same instance signals fallback.
-     * A successful explicit wait is distinct from a scored wait, which may permit strafing.
-     */
     static Brain.Decision apply(BehaviorTree tree, Brain.Decision original,
                                 ToDoubleFunction<String> facts, Set<String> events) {
         return apply(tree, original, facts, events, routine -> null);
@@ -85,7 +80,6 @@ public sealed interface BehaviorTree {
         return null;
     }
 
-    /** Both reactive leaves and timed steps must honor this decision's hard gates. */
     static Brain.Action allowed(String name, List<Brain.Score> scores) {
         Brain.Action requested = switch (name) {
             case "melee" -> Brain.Action.MELEE;

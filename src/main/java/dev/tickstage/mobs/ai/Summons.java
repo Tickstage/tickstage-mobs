@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Main-thread ownership forest. Entity lifetimes and actual despawning belong to the host. */
 public final class Summons {
     public static final int MAX_DEPTH = 3;
     public static final int MAX_CHILDREN = 8;
@@ -16,7 +15,6 @@ public final class Summons {
     private final Map<UUID, UUID> owners = new HashMap<>();
     private final Map<UUID, LinkedHashSet<UUID>> families = new HashMap<>();
 
-    /** The root is at depth zero. A failed link leaves both trees unchanged. */
     public boolean register(UUID owner, UUID child) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(child, "child");
@@ -29,7 +27,6 @@ public final class Summons {
             if (child.equals(cursor)) return false;
             depth++;
         }
-        // The proposed child may already own summoners. Check all its descendants too.
         if (!fits(child, depth)) return false;
         families.computeIfAbsent(owner, ignored -> new LinkedHashSet<>()).add(child);
         owners.put(child, owner);
@@ -45,19 +42,13 @@ public final class Summons {
         return true;
     }
 
-    /** Returns null for roots and unknown IDs. */
     public UUID owner(UUID child) { return owners.get(Objects.requireNonNull(child, "child")); }
 
-    /** Direct children in registration order. */
     public List<UUID> children(UUID owner) {
         var children = families.get(Objects.requireNonNull(owner, "owner"));
         return children == null ? List.of() : List.copyOf(children);
     }
 
-    /**
-     * Detach this ID and erase its whole subtree before the host starts despawning.
-     * Descendants are returned in postorder, excluding the supplied ID. Repeating removal is safe.
-     */
     public List<UUID> remove(UUID id) {
         Objects.requireNonNull(id, "id");
         UUID owner = owners.remove(id);

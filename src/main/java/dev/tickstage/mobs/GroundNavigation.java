@@ -8,7 +8,6 @@ import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Mob;
 
-/** All world reads and path submissions happen on the main thread. */
 final class GroundNavigation implements Navigation {
     private final Mob mob;
     private final Location home;
@@ -60,7 +59,6 @@ final class GroundNavigation implements Navigation {
                 mob.getPathfinder().stopPathfinding();
                 var self = new Point(at.getX(), at.getZ());
                 var goal = new Point(to.getX(), to.getZ());
-                // Try a short, fully reachable sidestep before resubmitting the direct path.
                 var options = TacticalMotion.strafe(self, goal, at.distance(to), (blocked++ & 1) == 0);
                 for (var option : options) {
                     var side = landing(at, option);

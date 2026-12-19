@@ -2,7 +2,6 @@ package dev.tickstage.mobs.ai;
 
 import java.util.Locale;
 
-/** Deterministic CPU-only decision counts. Does not run Brain, Paper or movement. */
 public final class CadenceBenchmark {
     private CadenceBenchmark() {}
 

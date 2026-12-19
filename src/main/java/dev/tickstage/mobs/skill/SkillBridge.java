@@ -11,11 +11,6 @@ import java.lang.reflect.Method;
 import java.util.Objects;
 import java.util.UUID;
 
-/**
- * Main-thread adapter for the optional TickstageSkill service. Resolve signatures on
- * its public interface (the implementation is package-private). Never cache a provider
- * or repeat an invocation: a failing cast may already have consumed resources.
- */
 public final class SkillBridge {
     private final ServicesManager services;
     private final String apiName;
@@ -43,23 +38,19 @@ public final class SkillBridge {
         return maxLevel(id) > 0;
     }
 
-    /** Zero if unknown or unavailable. */
     public int maxLevel(String id) {
         if (id == null || id.isBlank()) return 0;
         return call(0, 0, (api, provider) -> (int) api.maxLevel.invoke(provider, id));
     }
 
-    /** Negative means unavailable or unknown, never ready. */
     public long cooldownRemaining(UUID caster, String id) {
         return call(-1L, -1L, (api, provider) -> (long) api.cooldown.invoke(provider, caster, id));
     }
 
-    /** ACCEPTED means admission only, not a confirmed hit. A null target is allowed for self and aim. */
     public String cast(UUID caster, UUID target, String id, int level) {
         return castTracked(caster, target, id, level).result();
     }
 
-    /** Supply the upper collision surface; Skill checks reach, world and visibility. */
     public String castAt(UUID caster, Location point, String id, int level) {
         return castAtTracked(caster, point, id, level).result();
     }
@@ -68,12 +59,10 @@ public final class SkillBridge {
         return castAtTracked(caster, world, x, y, z, yaw, id, level).result();
     }
 
-    /** A token belongs to exactly one provider generation. Discard after cleanup or provider loss. */
     public static final class Ticket {
         private final WeakReference<Object> provider;
         private final Object handle;
 
-        /** Map a Skill tick to the local host clock without assuming equal plugin start times. */
         public long releaseTick(long submitted, long observed, Snapshot state) {
             if (state.releasedAt() < 0) return -1;
             try {
@@ -91,10 +80,8 @@ public final class SkillBridge {
         }
     }
 
-    /** Older APIs can accept a cast without issuing a ticket. */
     public record Admission(String result, Ticket ticket) {}
 
-    /** This describes the timeline and managed instances, never actual damage. */
     public record Snapshot(String phase, String result, int objects, int zones, int projectiles,
                            int effects, long releasedAt, long endedAt) {
         public boolean finished() { return endedAt >= 0; }
@@ -146,7 +133,6 @@ public final class SkillBridge {
         });
     }
 
-    /** Poll from a later main-thread tick. Null means unknown, not successful completion. */
     public Snapshot status(Ticket ticket) {
         if (ticket == null) return null;
         return call(null, null, (api, provider) -> {
@@ -155,20 +141,16 @@ public final class SkillBridge {
         });
     }
 
-    /** Never fall back to owner-wide cleanup when given a stale or unsupported ticket. */
     public boolean clearCast(Ticket ticket) {
         if (ticket == null) return false;
         return call(false, false, (api, provider) -> provider == ticket.provider.get() && api.tracking != null
                 && (boolean) api.tracking.clear.invoke(provider, ticket.handle));
     }
 
-    /** Stop preparation or the active timeline. Already released effects survive. */
     public boolean cancel(UUID caster) {
         return call(false, false, (api, provider) -> (boolean) api.cancel.invoke(provider, caster));
     }
 
-    /** Use outside damage callbacks on encounter reset. A negative result means cleanup is unconfirmed.
-     * On older Skill versions only the active timeline can be cancelled. */
     public int clearOwned(UUID caster) {
         return call(-1, -1, (api, provider) -> {
             if (api.clearOwned != null) return (int) api.clearOwned.invoke(provider, caster);
@@ -249,7 +231,6 @@ public final class SkillBridge {
             } catch (NoSuchMethodException legacy) {
                 clear = null;
             }
-            // Resolve DTOs through the provider's own API to preserve class-loader identity.
             for (Method method : type.getMethods()) {
                 if (!method.getName().equals("castAt") || method.getParameterCount() != 4) continue;
                 Class<?> point = method.getParameterTypes()[1];

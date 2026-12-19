@@ -253,7 +253,6 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
     }
 
-    // Do not remove the vanilla mob until a replacement has actually joined the world.
     private void replace(LivingEntity source, NaturalRule rule) {
         if (catalog.natural().get(rule.id()) != rule || !source.isValid() || source.isDead()
                 || source.customName() != null || !source.getPassengers().isEmpty() || source.isInsideVehicle()
@@ -266,7 +265,6 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             source.remove();
             replacements++;
         } catch (IllegalArgumentException unavailable) {
-            // A cancelled spawn or missing dependency leaves the source intact.
         }
     }
 

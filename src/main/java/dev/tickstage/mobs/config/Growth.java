@@ -2,7 +2,6 @@ package dev.tickstage.mobs.config;
 
 import java.util.random.RandomGenerator;
 
-/** Spawn-time roll. Keep the result for the entire instance, including combat resets. */
 public record Growth(int minLevel, int maxLevel, double healthPerLevel, double damagePerLevel,
                      double eliteChance, double eliteHealth, double eliteDamage) {
     public static final Growth DEFAULT = new Growth(1, 1, 0, 0, 0, 1, 1);

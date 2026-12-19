@@ -145,7 +145,6 @@
   .tme-editor .tme-grid { column-gap: 10px; }
 }
 
-/* Keep nested controls usable even at the maximum tree depth. */
 .tme-editor :is(.tme-node, .tme-track, .tme-step) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

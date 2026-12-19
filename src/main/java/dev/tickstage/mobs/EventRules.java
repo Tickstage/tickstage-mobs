@@ -6,7 +6,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
-/** Per-actor rule state. Duplicate declarations intentionally have independent cooldowns. */
 final class EventRules {
     private final List<EventRule> rules;
     private final long[] lastApplied;

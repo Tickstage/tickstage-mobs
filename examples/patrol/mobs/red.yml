@@ -11,7 +11,6 @@ mobs:
     awareness:
       players: false
       enemies: [blue]
-      # 偏移量相对出生点，X 正方向为东。
       patrol:
         - {x: 5, z: 0}
         - {x: 0, z: 0}

@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.config;
 
-/** World and player conditions sampled at the spawn point, before attempting a wave. */
 public record SpawnConditions(String time, String weather, int minLight, int maxLight, int minPlayers, String biome) {
     public static final SpawnConditions DEFAULT = new SpawnConditions("any", "any", 0, 15, 1, "");
 

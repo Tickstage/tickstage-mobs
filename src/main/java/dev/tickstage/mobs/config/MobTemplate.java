@@ -4,7 +4,6 @@ import dev.tickstage.mobs.ai.BehaviorTree;
 import java.util.List;
 import org.bukkit.entity.EntityType;
 
-/** Speed is a navigation multiplier. Threat decay is a fraction per second. */
 public record MobTemplate(String id, String name, EntityType entity, double health, double speed,
                           double damage, double reach, int attackTicks, double sight, double leash,
                           int loseSightTicks, double threatDecay, double switchRatio,

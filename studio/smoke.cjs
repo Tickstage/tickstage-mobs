@@ -1,4 +1,3 @@
-// Run after building Studio with Node 24 and installing @playwright/test and Chromium.
 const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');

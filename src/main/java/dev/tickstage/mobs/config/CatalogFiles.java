@@ -19,7 +19,6 @@ import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
 import org.yaml.snakeyaml.nodes.*;
 
-/** Assemble authored nodes before resolving inheritance, defaults or cross-file references. */
 public final class CatalogFiles {
     private final LoaderOptions limits = new LoaderOptions();
     private final Yaml yaml = new Yaml(new SafeConstructor(limits));
@@ -41,7 +40,6 @@ public final class CatalogFiles {
         return files.yaml.load(files.read(main).merged());
     }
 
-    /** Validate registry-dependent item bounds against exactly the snapshot being exported. */
     public static Object exportForServer(File main) throws IOException, InvalidConfigurationException {
         var files = new CatalogFiles();
         var result = files.read(main);
@@ -137,7 +135,6 @@ public final class CatalogFiles {
         return new InvalidConfigurationException(at(label, node) + ": " + field + ": " + message);
     }
 
-    // Walk the original graph before serialization can normalize duplicate keys or YAML types.
     private void index(String label, String path, Node node) throws InvalidConfigurationException {
         if (node.getAnchor() != null) throw error(label, node, path, "anchors are not allowed");
         sources.putIfAbsent(path, at(label, node));
@@ -163,7 +160,6 @@ public final class CatalogFiles {
 
     private String origin(String field) {
         if (sources.containsKey(field)) return sources.get(field);
-        // Inheritance copies entire top-level fields. Report the original author of a bad nested value.
         if (field.startsWith("root.mobs.")) {
             String name = field.substring("root.mobs.".length());
             int dot = name.lastIndexOf('.');

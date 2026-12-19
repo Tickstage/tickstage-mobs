@@ -1,4 +1,3 @@
-// Offline replay viewer. Imported files are parsed as data and never injected as markup.
 (() => {
   "use strict";
   const format = "tickstage.mobs.replay.v1";
@@ -139,8 +138,6 @@
   }
 
 
-  // Orthographic camera in Minecraft world coordinates. Depth orders the cuboid faces;
-  // the grid is the lowest observed elevation, not a reconstruction of world terrain.
   function drawScene(ctx, w, h, frames, index, area, camera) {
     const f = frames[index], ground = area.low;
     const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
@@ -150,7 +147,6 @@
     const depth = area.width * Math.abs(sy) + area.height * Math.abs(cy);
     const scale = Math.min((w - 74) / width, (h - 100) / (depth * sp + (area.high - ground + 2) * cp), 54)
         * camera.zoom;
-    // Zoom towards the actor, so zooming in never pushes it out of the viewport.
     const focus = camera.follow ? 1 : Math.max(0, 1 - 1 / camera.zoom);
     const centerX = area.x + (f.x - area.x) * focus;
     const centerY = middle + (f.y + 1 - middle) * focus;
@@ -220,7 +216,6 @@
     ring(foot, size * .8, "#66e3c4aa", "#091516aa");
     ring(pos, size * .66, "#66e3c4", "#66e3c424");
 
-    // Local +Z faces the target, or the travel direction when the target is lost.
     const next = frames[index+1] ?? f, prev = frames[index-1] ?? f;
     const heading = target ? Math.atan2(f.targetX - f.x, f.targetZ - f.z)
       : Math.atan2(next.x - prev.x, next.z - prev.z);

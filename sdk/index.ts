@@ -267,7 +267,6 @@ export interface Catalog {
   lootTables?: Readonly<Record<string, readonly LootEntry[]>>;
 }
 
-/** All diagnostics use source keys and zero-based list positions. */
 function check(condition: boolean, path: string, detail: string): asserts condition {
   if (!condition) throw new TypeError(path + ": " + detail);
 }
@@ -336,7 +335,6 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
     }
   }
 
-  // Resolve after collecting every ID so forward references work.
   for (const [i, option] of options.entries()) {
     const field = path + "[" + i + "].after";
     if (option.after === undefined) continue;
@@ -691,7 +689,6 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   }
 }
 
-// Only validation sees merged templates. Preserve the original inheritance declarations in YAML.
 function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"]) {
   for (const [name, mob] of Object.entries(mobs)) {
     const path = "mobs." + name;
@@ -732,7 +729,6 @@ function validateSpawnConditions(conditions: SpawnConditions | undefined, path: 
   }
 }
 
-/** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
   mapping(catalog, "root", ["mobs", "spawns", "natural", "lootTables", "budget"]);
   if (catalog.budget !== undefined) {
@@ -789,7 +785,6 @@ function quote(value: string) {
   return JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
-// YAML block style, with quoted strings even for IDs such as "on", "yes" or "null".
 function emit(value: unknown, depth: number): string {
   if (typeof value === "string") return " " + quote(value);
   if (typeof value === "number") return " " + String(value).replace(/^(-?\d+)e/, "$1.0e");

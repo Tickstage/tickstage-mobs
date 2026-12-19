@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.config;
 
-/** Radius is horizontal. A zero search height fixes the vertical coordinate. */
 public record SpawnPoint(String id, String mob, String world, double x, double y, double z,
                          int respawnTicks, int limit, double activationRange, double radius, int waveSize,
                          SpawnConditions conditions, int searchHeight) {

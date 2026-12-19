@@ -27,7 +27,6 @@ final class SpawnArea {
         return new Offset(distance * Math.cos(angle), distance * Math.sin(angle));
     }
 
-    // Adult vanilla dimensions rounded outward. The host sets the opening phase's scale at spawn.
     static Size size(EntityType type, double scale) {
         Size base = switch (type) {
             case WITHER_SKELETON -> new Size(.71, 2.41);
@@ -64,7 +63,6 @@ final class SpawnArea {
             int minX = (int) Math.floor(x - r), maxX = (int) Math.ceil(x + r) - 1;
             int minZ = (int) Math.floor(z - r), maxZ = (int) Math.ceil(z + r) - 1;
             if (!loaded(world, minX, maxX, minZ, maxZ)) continue;
-            // Recover small terrain differences without preferring one end of the search column.
             for (int j = 0; j <= 2 * search; j++) {
                 int dy = (j % 2 == 0) ? -j / 2 : j / 2 + 1;
                 double y = point.y() + dy;
@@ -96,7 +94,6 @@ final class SpawnArea {
                     Block floor = world.getBlockAt(x, feet - 1, z);
                     if (ground && (!floor.isSolid() || GroundNavigation.hazard(floor)
                             || !floor.getBlockData().isFaceSturdy(BlockFace.UP, BlockSupport.FULL))) return false;
-                    // Fences and walls can protrude into the block above them.
                     if (!floor.isPassable() && floor.getBoundingBox().getMaxY() > bottom) return false;
                 }
                 for (int y = feet; y < top; y++) {

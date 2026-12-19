@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.ai;
 
-/** One actor's cyclic patrol. The host checks arrival against index() before each decision. */
 public final class Patrol {
     private static final int TIMEOUT = 200;
     private int index;
@@ -15,7 +14,6 @@ public final class Patrol {
         started = arrivedAt = lastTick = -1;
     }
 
-    /** Returns a destination index, or -1 while resting or without a route. */
     public int step(long tick, int size, boolean arrived, int pauseTicks) {
         if (tick < 0 || tick < lastTick || size < 0 || pauseTicks < 0)
             throw new IllegalArgumentException("Expected monotonic ticks, nonnegative route size and pause");
@@ -42,7 +40,6 @@ public final class Patrol {
         return index;
     }
 
-    /** Minecraft yaw in degrees: 0 faces +Z and +90 faces -X. Visibility and range are host checks. */
     public static boolean detects(double yaw, double dx, double dz, double distance, double fov, double hearing) {
         if (!Double.isFinite(yaw) || !Double.isFinite(dx) || !Double.isFinite(dz)
                 || !Double.isFinite(distance) || distance < 0 || !Double.isFinite(fov)

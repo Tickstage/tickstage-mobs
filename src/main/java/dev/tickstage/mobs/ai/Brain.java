@@ -7,16 +7,10 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
 
-/**
- * One mutable decision engine per mob, confined to its host thread. The host supplies a
- * monotonic tick clock and authoritative observations. Decisions request actions only:
- * the host must recheck eligibility before executing, then report readiness next step.
- */
 public final class Brain {
     public enum State { IDLE, COMBAT, RETURNING, DEAD, REMOVED }
     public enum Action { WAIT, APPROACH, RETREAT, MELEE, CAST, RETURN_HOME }
 
-    /** Include occluded targets, but omit invalid, disconnected and friendly actors. */
     public record Seen(UUID id, double distance, boolean visible) {
         public Seen {
             Objects.requireNonNull(id, "id");
@@ -24,7 +18,6 @@ public final class Brain {
         }
     }
 
-    /** Distances in blocks. Decay is the fraction lost per 20 ticks; 1.25 means a 25% switch margin. */
     public record Policy(double aggroRadius, double leashRadius, int loseSightTicks,
                          double meleeReach, double keepDistance, double castRange,
                          boolean meleeReady, boolean castReady, double threatDecay, double switchRatio) {
@@ -47,7 +40,6 @@ public final class Brain {
         }
     }
 
-    /** Blocked actions score zero. The first highest score wins. */
     public record Score(Action action, double value, String reason) {}
     public record Decision(Action action, UUID target, List<Score> trace) {
         public Decision {
@@ -75,7 +67,6 @@ public final class Brain {
     public UUID target() { return target; }
     public Map<UUID, Double> threat() { return Map.copyOf(threat); }
 
-    /** Report actual damage, once per hit. Attackers still need a valid observation to be selected. */
     public void damage(long tick, UUID attacker, double actualDamage) {
         Objects.requireNonNull(attacker, "attacker");
         nonNegative(actualDamage, "actualDamage");
@@ -92,7 +83,6 @@ public final class Brain {
         return step(tick, homeDistance, observations, policy, weights, ignored -> policy.castReady());
     }
 
-    /** Evaluate the pool once, for the winner of threat selection, never a stale target. */
     public Decision step(long tick, double homeDistance, List<Seen> observations, Policy policy,
                          Weights weights, Predicate<Seen> canCast) {
         return step(tick, homeDistance, observations, policy, weights, canCast, null, false);
@@ -125,7 +115,6 @@ public final class Brain {
                 threatOf(best) <= threatOf(current) * policy.switchRatio()) {
             best = current;
         }
-        // Orders cannot create threat. Once a directive ends, ordinary selection starts fresh.
         directed = order != null && (!guard || threatOf(best) == 0);
         if (directed) best = order;
         if (best == null) {
@@ -215,7 +204,6 @@ public final class Brain {
                 score(Action.WAIT, 0.1, weights.waitWeight(), "fallback"));
         Score winner = scores.getFirst();
         for (var candidate : scores) if (candidate.value() > winner.value()) winner = candidate;
-        // A compulsory no-op remains safe even when the author disabled voluntary waiting.
         return new Decision(winner.value() > 0 ? winner.action() : Action.WAIT, target, scores);
     }
 

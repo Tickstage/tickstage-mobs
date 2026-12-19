@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Optional visual observer. No animation callback owns damage or skill progress. */
 final class Appearance {
     private final ModelSpec spec;
     private final Mob mob;

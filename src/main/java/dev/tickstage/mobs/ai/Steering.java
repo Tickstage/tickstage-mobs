@@ -2,7 +2,6 @@ package dev.tickstage.mobs.ai;
 
 import java.util.List;
 
-/** Short-range 3D velocities in blocks/tick. The host checks the swept volume before moving. */
 public final class Steering {
     private static final int HORIZON = 5;
     private static final double DIAGONAL = Math.sqrt(0.5);
@@ -20,10 +19,6 @@ public final class Steering {
         }
     }
 
-    /**
-     * Try the direct velocity first, then four 45-degree detours, then four pure sidesteps.
-     * Limit the travel in one decision interval to the remaining distance. Empty means stop.
-     */
     public static List<Vector> candidates(Vector delta, double speed) {
         if (delta == null || !Double.isFinite(speed) || speed <= 0) return List.of();
         double horizontal = Math.hypot(delta.x, delta.z);
@@ -32,7 +27,6 @@ public final class Steering {
         double step = Math.min(speed, distance / HORIZON);
         if (step == 0) return List.of();
 
-        // Choose a stable eastward tangent at the poles. There both sidestep axes are horizontal.
         double east = horizontal == 0 ? 1 : delta.z / horizontal;
         double south = horizontal == 0 ? 0 : -delta.x / horizontal;
         double pitch = delta.y / distance;

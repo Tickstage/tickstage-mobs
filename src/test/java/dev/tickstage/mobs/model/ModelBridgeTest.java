@@ -8,7 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Minimal protocol doubles. Only API entry points see the opaque Bukkit entity token. */
 class ModelBridgeTest {
     enum Mode { ONCE, LOOP }
     public static final class Property {

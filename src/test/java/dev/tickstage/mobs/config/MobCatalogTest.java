@@ -104,7 +104,18 @@ class MobCatalogTest {
         var guard = catalog.mobs().get("guard");
         assertEquals(0.4, guard.phases().getLast().threshold());
         assertEquals(new Drop(Material.IRON_NUGGET, 1, 0.5), guard.drops().getFirst());
-        var enabled = load(sample.replaceAll("(?m)^# (?=spawns:|  )", ""));
+        var enabled = load(sample + """
+                spawns:
+                  gate:
+                    mob: guard
+                    world: world
+                    x: 0.5
+                    y: 80
+                    z: 0.5
+                    respawnTicks: 200
+                    limit: 1
+                    activationRange: 32
+                """);
         assertEquals("guard", enabled.spawns().get("gate").mob());
     }
 

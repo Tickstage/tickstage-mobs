@@ -8,7 +8,6 @@ import java.util.logging.Level;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
 
-/** Main-thread world sampling with a single, bounded background writer. */
 final class Captures implements AutoCloseable {
     private final MobsPlugin plugin;
     private final Path directory;

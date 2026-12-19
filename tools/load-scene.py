@@ -1,4 +1,3 @@
-"""Print an isolated flat-world smoke-test catalog to stdout. Never install on a live server."""
 import json
 import math
 

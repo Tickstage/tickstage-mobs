@@ -2,13 +2,11 @@ package dev.tickstage.mobs.ai;
 
 import java.util.List;
 
-/** Horizontal waypoints only. The host must validate terrain, leash and navigation. */
 public final class TacticalMotion {
     public record Point(double x, double z) {}
 
     private TacticalMotion() {}
 
-    /** Clockwise on a north-up map (+X east, +Z south). Direction reversal belongs to the host. */
     public static List<Point> strafe(Point self, Point target, double radius, boolean clockwise) {
         if (!Double.isFinite(radius) || radius <= 0) return List.of();
         Frame frame = frame(self, target);
@@ -16,7 +14,6 @@ public final class TacticalMotion {
         double d = frame.distance();
         if (d == 0) return retreat(self, target);
         double step = Math.clamp(d, 2, 2.5);
-        // Damp changes in radius. Correct for chord length so orbiting doesn't spiral outward.
         double next = Math.max(2, d + Math.clamp((radius - d) * 0.65, -1.3, 1.3));
         double delta = next - d;
         double radial = delta + (delta - step) * (delta + step) / (2 * d);
@@ -27,7 +24,6 @@ public final class TacticalMotion {
                 frame.arc(step, fraction - 0.24, side));
     }
 
-    /** Prefer straight back, then diagonals, then sidesteps that still increase separation. */
     public static List<Point> retreat(Point self, Point target) {
         Frame frame = frame(self, target);
         if (frame == null) return List.of();
@@ -41,11 +37,9 @@ public final class TacticalMotion {
         double dz = self.z() - target.z();
         double d = Math.hypot(dx, dz);
         if (!Double.isFinite(d)) return null;
-        // No direction at overlap. Choose a deterministic eastward escape.
         return d == 0 ? new Frame(self, 0, 1, 0) : new Frame(self, d, dx / d, dz / d);
     }
 
-    /** Unit basis formed by the outward radius and its clockwise perpendicular. */
     private record Frame(Point position, double distance, double x, double z) {
         Point move(double outward, double lateral) {
             return new Point(position.x() + outward * x - lateral * z,

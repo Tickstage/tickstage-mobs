@@ -22,7 +22,6 @@ import org.yaml.snakeyaml.nodes.ScalarNode;
 import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.nodes.Tag;
 
-/** Strict read-only view of either a YAML section or a list element. */
 record CatalogReader(String path, Map<?, ?> values) {
     private static final Set<EntityType> SUPPORTED = Set.of(EntityType.ZOMBIE, EntityType.HUSK,
             EntityType.VINDICATOR, EntityType.SKELETON, EntityType.WITHER_SKELETON,
@@ -30,7 +29,6 @@ record CatalogReader(String path, Map<?, ?> values) {
 
     static MobCatalog parse(String source) throws InvalidConfigurationException {
         try {
-            // Bukkit collapses duplicate keys and removes nulls before validation.
             checkNode(new Yaml().compose(new StringReader(source)), "root");
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.options().pathSeparator('/').parseComments(false);
@@ -103,7 +101,6 @@ record CatalogReader(String path, Map<?, ?> values) {
         }
     }
 
-    // Merge authored fields before applying defaults. Each nested value is inherited as a unit.
     private CatalogReader resolve(String id) {
         var row = child(id);
         if (!row.values.containsKey("extends")) return row;
@@ -169,7 +166,6 @@ record CatalogReader(String path, Map<?, ?> values) {
         return new Drop(item, integer("amount", 1, 1, 64), number("chance", 1, 0, 1));
     }
 
-    /** Apply after inheritance so a parent's implicit defaults never mask a child's preset. */
     private record Preset(double keepDistance, int attackTicks, int loseSightTicks, double threatDecay,
                           double switchRatio, Weights weights) {}
 
@@ -488,7 +484,6 @@ record CatalogReader(String path, Map<?, ?> values) {
             var rule = row.skill(sight);
             if (rules.putIfAbsent(rule.id(), rule) != null) throw row.bad("id", "duplicate skill " + rule.id());
         }
-        // Validate after parsing so a predecessor may appear later in the list.
         for (var row : entries) {
             var rule = rules.get(row.text("id", null));
             if (!rule.after().isEmpty() && !rules.containsKey(rule.after()))
@@ -581,7 +576,6 @@ record CatalogReader(String path, Map<?, ?> values) {
     }
 
     private CatalogReader child(String key) {
-        // Bukkit returns configuration sections outside lists and maps inside lists.
         Object value = values.get(key);
         if (value instanceof ConfigurationSection section) value = section.getValues(false);
         if (value instanceof Map<?, ?> map) return new CatalogReader(path + "." + key, map);

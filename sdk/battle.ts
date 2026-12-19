@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineMobs, mobsYaml, type SpawnPoint } from "./index.ts";
 
-// Isolated flat world. Alternate the roles so early spawn batches also mix both groups.
 const spawns: Record<string, SpawnPoint> = {};
 for (let i = 0; i < 64; i++) {
   const angle = 2 * Math.PI * i / 64;

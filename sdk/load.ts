@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineMobs, mobsYaml, type SpawnPoint } from "./index.ts";
 
-// Isolated flat-world fixture. Stagger neighboring rings to separate the 128 spawn positions.
 const spawns: Record<string, SpawnPoint> = {};
 const perRing = 32;
 for (const [ring, radius] of [13, 15, 17, 19].entries()) {

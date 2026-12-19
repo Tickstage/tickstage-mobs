@@ -47,7 +47,6 @@ final class Memory {
         return true;
     }
 
-    /** Only copy the affected scopes. Later writes see earlier ones, even before publication. */
     boolean apply(List<EventRule.Write> actions) {
         var staged = new EnumMap<Scope, Map<String, Double>>(Scope.class);
         for (var action : actions) {

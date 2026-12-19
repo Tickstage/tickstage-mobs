@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.config;
 
-/** Per-tick AI decision budget. Zero microseconds disables only the elapsed-time limit. */
 public record DecisionLimits(int maxDecisions, int maxMicros) {
     public static final DecisionLimits DEFAULT = new DecisionLimits(128, 4000);
 

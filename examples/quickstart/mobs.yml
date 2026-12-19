@@ -1,4 +1,3 @@
-# 管理员可用 /tmobs spawn guard 在当前位置生成守卫。默认不自动刷怪。
 mobs:
   guard:
     entity: HUSK

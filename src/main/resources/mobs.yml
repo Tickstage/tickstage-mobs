@@ -1,47 +1,28 @@
-# 模板 ID 可用小写字母、数字、下划线、点、连字符和可选的命名空间。
-# 基础实体支持 ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON。
 mobs:
   guard:
     name: 遗迹守卫
     entity: HUSK
     health: 60
-    speed: 1.0         # 导航速度倍率
+    speed: 1.0
     damage: 4
     reach: 2.5
     attackTicks: 20
     sight: 18
-    leash: 32          # 归位半径，至少覆盖感知半径
+    leash: 32
     loseSightTicks: 60
-    threatDecay: 0.05  # 每秒衰减比例
-    switchRatio: 1.25  # 切换目标所需仇恨倍率
+    threatDecay: 0.05
+    switchRatio: 1.25
     faction: neutral
-    assistRadius: 0    # 0 表示不呼叫同阵营协助
-    keepDistance: 0    # 0 表示不主动后撤
+    assistRadius: 0
+    keepDistance: 0
     bossBar: false
     phases:
       - id: opening
         threshold: 1.0
       - id: pressure
-        threshold: 0.4 # 生命比例降至 40% 及以下
+        threshold: 0.4
         speedMultiplier: 1.2
-        # 接入 Tickstage Skill 后可填写实际存在的技能 ID。
-        # skill: demo:attack
-        # skillLevel: 1
-        # skillRange: 10
-        # target: enemy    # enemy、point 或 self
     drops:
       - material: IRON_NUGGET
         amount: 1
         chance: 0.5
-
-# 默认不自动刷怪。启用前请核对世界名和坐标，将下面整段取消注释。
-# spawns:
-#   gate:
-#     mob: guard
-#     world: world
-#     x: 0.5
-#     y: 80
-#     z: 0.5
-#     respawnTicks: 200
-#     limit: 1
-#     activationRange: 32

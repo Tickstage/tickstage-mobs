@@ -53,7 +53,6 @@ class DecisionBudgetTest {
             clock.addAndGet(5);
         });
         assertEquals(new DecisionBudget.Result(2, 1, false, true), result);
-        // The caller's pre-work has already consumed the entire time budget.
         assertEquals(new DecisionBudget.Result(1, 2, false, true), budget.run(actors, 0, 10, 0, log::add));
         assertEquals(List.of(a, b, c), log);
         assertEquals(new DecisionBudget.Result(1, 2, true, true), budget.run(actors, 1, 10, 0, log::add));

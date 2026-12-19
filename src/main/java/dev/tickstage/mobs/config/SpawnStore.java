@@ -13,7 +13,6 @@ import java.util.TreeMap;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 
-/** A single writer per server. Load after catalog publication, save at orderly shutdown. */
 public final class SpawnStore {
     private static final String VERSION = "tickstage-spawns-v1";
     private static final Pattern ROW = Pattern.compile(

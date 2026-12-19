@@ -8,11 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.ToLongFunction;
 
-/**
- * One planner per actor and combat phase. Supply the full phase pool in authored order.
- * Selection is a preview. Report actual submissions with attempted and confirmed releases
- * with released, in the same tick domain. Reset on phase change or encounter end.
- */
 public final class SkillPlanner {
     private enum Reason { READY, DISTANCE, HEALTH, AFTER, WINDOW, INTERVAL, COOLDOWN, UNAVAILABLE }
 
@@ -41,7 +36,6 @@ public final class SkillPlanner {
         }
         if (selected == null) return null;
 
-        // A higher priority interruption must not restart lower tiers from their first rule.
         String last = cursor.get(selected.priority());
         if (last != null) {
             boolean passed = false;
@@ -71,7 +65,6 @@ public final class SkillPlanner {
         return remaining < 0 ? Reason.UNAVAILABLE : remaining > 0 ? Reason.COOLDOWN : Reason.READY;
     }
 
-    /** An attempted but rejected cast rotates ties only. */
     public void attempted(SkillRule rule) {
         cursor.put(rule.priority(), rule.id());
     }
@@ -94,7 +87,6 @@ public final class SkillPlanner {
         selected = null;
     }
 
-    /** Render only on demand. Never query the external provider again for diagnostics. */
     public String trace() {
         StringBuilder out = new StringBuilder("selected=").append(selected == null ? "-" : selected.id());
         for (int i = 0; i < pool.size(); i++) {

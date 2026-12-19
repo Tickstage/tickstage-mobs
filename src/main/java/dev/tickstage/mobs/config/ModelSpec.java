@@ -2,7 +2,6 @@ package dev.tickstage.mobs.config;
 
 import java.util.Map;
 
-/** Optional presentation only. Model and animation availability depend on the server provider. */
 public record ModelSpec(String id, Map<String, String> animations, double yawOffset) {
     public ModelSpec(String id, Map<String, String> animations) {
         this(id, animations, 0);

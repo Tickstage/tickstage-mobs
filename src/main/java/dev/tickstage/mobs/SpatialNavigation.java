@@ -8,7 +8,6 @@ import org.bukkit.entity.Mob;
 import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
-/** Short-horizon steering, deliberately separate from Paper walking pathfinding. */
 final class SpatialNavigation implements Navigation {
     private final Mob mob;
     private final Location home;
@@ -82,7 +81,6 @@ final class SpatialNavigation implements Navigation {
     }
 
     private boolean clear(Location at, Vector velocity, boolean returning) {
-        // Validate swept samples over the next five ticks, before another decision can change course.
         World world = at.getWorld();
         double leash = returning ? Math.max(spec.leash(), at.distance(home)) : spec.leash();
         BoundingBox box = mob.getBoundingBox().clone();

@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
 
-/** Replay recorded observations without Bukkit. See docs/replay.md for the line format. */
 public final class Replay {
     private Replay() {}
 

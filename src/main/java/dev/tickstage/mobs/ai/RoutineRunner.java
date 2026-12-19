@@ -7,7 +7,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToDoubleFunction;
 
-/** One actor's running behavior leaf. Tracks share one action slot but have independent clocks. */
 public final class RoutineRunner {
     private static final class Cursor {
         final Track track;
@@ -43,7 +42,6 @@ public final class RoutineRunner {
         if (running()) end("reset");
     }
 
-    /** Also usable while the host blocks decisions for an in-flight skill. */
     public void interruptIfDamaged(Set<String> events, long tick) {
         if (running() && active.interruptOnDamage() && events.contains("damaged")) {
             end("damaged");
@@ -76,7 +74,6 @@ public final class RoutineRunner {
         lastRound = tick;
         Brain.Action chosen = Brain.Action.WAIT;
         reason = "waiting";
-        // Inspect at most one step per track, including zero-delay loops and blocked actions.
         for (int offset = 0; offset < tracks.length; offset++) {
             int i = (next + offset) % tracks.length;
             Cursor cursor = tracks[i];

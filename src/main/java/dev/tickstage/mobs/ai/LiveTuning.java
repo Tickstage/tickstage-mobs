@@ -6,13 +6,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 
-/** Instance-local, absolute overrides. Supply the current phase's weights on every decision. */
 public final class LiveTuning {
     private static final List<String> ACTIONS = List.of("melee", "cast", "approach", "retreat", "wait");
 
     private record Entry(double value, long start, int duration) {
         long remaining(long tick) {
-            // Compare elapsed ticks rather than adding duration to a near-limit clock.
             return tick < start ? 0 : Math.max(0, duration - (tick - start));
         }
     }

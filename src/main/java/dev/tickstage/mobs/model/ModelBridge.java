@@ -9,7 +9,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mob;
 
-/** Optional ModelEngine R4 integration, confined to the Paper main thread. */
 public final class ModelBridge {
     private final Supplier<Class<?>> provider;
     private Binding binding;
@@ -60,7 +59,6 @@ public final class ModelBridge {
             if (entity == null) return skipped("NO_MODELED_ENTITY");
             session = new Session(provider, b, mob, entity, active, key);
             if (!session.current() || !session.models().isEmpty()) return skipped("OWNERSHIP_CHANGED");
-            // addModel returns the previous model, not an indication of acceptance.
             b.add.invoke(entity, active, false);
             if (!session.owns()) {
                 session.close();
@@ -117,7 +115,6 @@ public final class ModelBridge {
             return current() && models().get(key) == active;
         }
 
-        /** Absolute yaw in degrees. The R4 lock belongs to the wrapper, so only rotate an exclusive model. */
         public boolean rotate(float yaw) {
             if (closed || !Float.isFinite(yaw)) return false;
             if (b.rotation == null) {
@@ -207,11 +204,9 @@ public final class ModelBridge {
                     try {
                         b.destroyActive.invoke(active);
                     } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
-                        // The model is already detached. Still restore the base and retire the wrapper.
                         diagnostic = "DESTROY_FAILED:" + describe(ex);
                     }
                 }
-                // Never release a wrapper another plugin has since populated or replaced.
                 if (current() && models().isEmpty()) {
                     try {
                         b.visible.invoke(entity, true);
@@ -238,7 +233,6 @@ public final class ModelBridge {
         }
     }
 
-    /** Resolve all signatures before altering any entity. Use interfaces rather than provider internals. */
     private record Binding(Class<?> api, Method lookup, Method blueprint, Method name, Method createActive,
                            Method createEntity, Method add, Method models, Method destroyed, Method visible,
                            Method remove, Method destroyActive, Method markRemoved, Method handler, Method play,

@@ -1,0 +1,10 @@
+damage-mode: vanilla
+attribute-sources: {}
+api-only-skills: [eclipse:brand, eclipse:lance, eclipse:comet, eclipse:undertow, eclipse:scythe, eclipse:totality, eclipse:afterglow]
+feedback:
+  action-bar: true
+object-displays:
+  enabled: true
+  groups: []
+resource-pack:
+  sha1: ""

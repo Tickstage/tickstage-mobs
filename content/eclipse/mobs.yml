@@ -1,0 +1,67 @@
+lootTables:
+  eclipse:observatory:
+    - {id: solar, material: ECHO_SHARD, amount: 3, chance: 1}
+    - {id: core, material: NETHERITE_SCRAP, amount: 1, chance: 0.2, pity: 5}
+mobs:
+  eclipse:heliarch:
+    name: 蚀日司辰 · 赫曜
+    entity: WITHER_SKELETON
+    faction: eclipse:choir
+    health: 540
+    damage: 10
+    speed: 0.78
+    sight: 22
+    leash: 24
+    reach: 3
+    attackTicks: 38
+    bossBar: true
+    boss: {wipeTicks: 120, enrageTicks: 3600, enrageDamage: 1.8, enrageSpeed: 1.35}
+    combat: {windupTicks: 10, recoveryTicks: 9, spawnEffect: true, deathEffect: true}
+    weights: {cast: 3}
+    rewards: {table: eclipse:observatory, minShare: 0.005, radius: 28}
+    phases:
+      - id: dawn
+        scale: 1.32
+        skills:
+          - {id: eclipse:brand, target: point, range: 22, priority: 6, intervalTicks: 136}
+          - {id: eclipse:lance, target: aim, range: 16, priority: 10, after: eclipse:brand, windowTicks: 36}
+          - {id: eclipse:scythe, target: aim, range: 7, priority: 5, intervalTicks: 98}
+      - id: transit
+        threshold: 0.68
+        scale: 1.38
+        guard: eclipse:anchor
+        speedMultiplier: 1.1
+        skills:
+          - {id: eclipse:undertow, target: aim, range: 12, priority: 7, intervalTicks: 158}
+          - {id: eclipse:brand, target: point, range: 22, priority: 6, intervalTicks: 116}
+          - {id: eclipse:scythe, target: aim, range: 7, priority: 9, after: eclipse:undertow, windowTicks: 42}
+          - {id: eclipse:lance, target: aim, range: 16, priority: 4, intervalTicks: 134}
+      - id: totality
+        threshold: 0.32
+        scale: 1.46
+        speedMultiplier: 1.24
+        staggerTicks: 48
+        breakDamage: 18
+        breakImmunityTicks: 54
+        skills:
+          - {id: eclipse:totality, target: aim, range: 16, priority: 10, intervalTicks: 228}
+          - {id: eclipse:afterglow, target: point, range: 22, priority: 9, after: eclipse:totality, windowTicks: 45}
+          - {id: eclipse:brand, target: point, range: 22, priority: 6, intervalTicks: 120}
+          - {id: eclipse:lance, target: aim, range: 16, priority: 8, after: eclipse:brand, windowTicks: 32}
+          - {id: eclipse:scythe, target: aim, range: 7, priority: 5, intervalTicks: 85}
+  eclipse:anchor:
+    name: 司夜星使
+    entity: BLAZE
+    faction: eclipse:choir
+    health: 64
+    damage: 2
+    ai: caster
+    speed: 0.72
+    sight: 20
+    leash: 24
+    keepDistance: 5
+    movement: {mode: fly, hoverHeight: 1.4, strafeRadius: 5, switchTicks: 50}
+    phases:
+      - id: orbit
+        skills:
+          - {id: eclipse:comet, target: point, range: 20, intervalTicks: 115}

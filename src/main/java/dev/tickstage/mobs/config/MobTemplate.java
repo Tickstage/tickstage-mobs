@@ -1,5 +1,6 @@
 package dev.tickstage.mobs.config;
 
+import dev.tickstage.mobs.ai.BehaviorTree;
 import java.util.List;
 import org.bukkit.entity.EntityType;
 
@@ -8,7 +9,17 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
                           double damage, double reach, int attackTicks, double sight, double leash,
                           int loseSightTicks, double threatDecay, double switchRatio,
                           List<Phase> phases, List<Drop> drops, String faction,
-                          double keepDistance, boolean bossBar, int assistRadius, Movement movement) {
+                          double keepDistance, boolean bossBar, int assistRadius, Movement movement,
+                          BehaviorTree behavior) {
+    public MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                       double damage, double reach, int attackTicks, double sight, double leash,
+                       int loseSightTicks, double threatDecay, double switchRatio,
+                       List<Phase> phases, List<Drop> drops, String faction,
+                       double keepDistance, boolean bossBar, int assistRadius, Movement movement) {
+        this(id, name, entity, health, speed, damage, reach, attackTicks, sight, leash, loseSightTicks,
+                threatDecay, switchRatio, phases, drops, faction, keepDistance, bossBar, assistRadius, movement, null);
+    }
+
     public MobTemplate(String id, String name, EntityType entity, double health, double speed,
                        double damage, double reach, int attackTicks, double sight, double leash,
                        int loseSightTicks, double threatDecay, double switchRatio,

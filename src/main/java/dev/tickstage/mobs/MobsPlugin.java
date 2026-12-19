@@ -264,6 +264,12 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void damaged(EntityDamageEvent event) {
+        Actor actor = actors.get(event.getEntity().getUniqueId());
+        if (actor != null && event.getFinalDamage() > 0) actor.reaction.signal("damaged");
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void hit(EntityDamageByEntityEvent event) {
         if (event.getDamageSource().getCausingEntity() instanceof Player player
                 && actors.containsKey(event.getEntity().getUniqueId()) && event.getFinalDamage() > 0)

@@ -4,6 +4,20 @@ const targets = ["enemy", "point", "self"] as const;
 const weightKeys = ["melee", "cast", "approach", "retreat", "wait"] as const;
 export type Weights = Readonly<Partial<Record<typeof weightKeys[number], number>>>;
 
+const behaviorEvents = ["engage", "damaged", "phaseChange", "targetChange", "released"] as const;
+const comparisons = ["lt", "le", "eq", "ne", "ge", "gt"] as const;
+export interface BehaviorCondition {
+  field: "health" | "distance" | "combatTicks" | `${"mob" | "combat" | "phase"}.${string}`;
+  op: typeof comparisons[number];
+  value: number;
+}
+
+export type BehaviorGuard = { condition: BehaviorCondition } | { event: typeof behaviorEvents[number] };
+export type Behavior =
+  | { selector: readonly Behavior[] }
+  | { sequence: readonly [...BehaviorGuard[], Behavior] }
+  | { action: typeof weightKeys[number] };
+
 export interface SkillOption {
   id: string;
   level?: number;
@@ -44,6 +58,7 @@ export interface Movement {
 }
 
 export interface Mob {
+  behavior?: Behavior;
   movement?: Movement;
   entity: typeof entities[number];
   name?: string;
@@ -175,10 +190,48 @@ function validateMovement(movement: Movement | undefined, path: string, sight: n
     check(typeof movement.investigate === "boolean", path + ".investigate", "expected boolean");
 }
 
+function validateBehavior(root: Behavior, path: string) {
+  let count = 0;
+  function visit(node: Behavior | BehaviorGuard, p: string, depth: number, guard: boolean) {
+    check(depth <= 8, p, "behavior depth exceeds 8");
+    check(++count <= 64, p, "behavior exceeds 64 nodes");
+    mapping(node, p);
+    check(Object.keys(node).length === 1, p, "expected exactly one behavior node key");
+    const key = Object.keys(node)[0];
+    check((guard ? ["event", "condition"] : ["selector", "sequence", "action"]).includes(key), p + "." + key,
+      guard ? "expected condition or event" : "expected selector, sequence or action");
+    if ("action" in node) {
+      check(weightKeys.includes(node.action), p + ".action", "unknown action");
+    } else if ("event" in node) {
+      check(behaviorEvents.includes(node.event), p + ".event", "unknown event");
+    } else if ("condition" in node) {
+      const c = node.condition;
+      const at = p + ".condition";
+      mapping(c, at, ["field", "op", "value"]);
+      text(c.field, at + ".field");
+      check(["health", "distance", "combatTicks"].includes(c.field)
+        || /^(mob|combat|phase)\.[a-z][a-z0-9_.-]{0,47}$/.test(c.field), at + ".field", "unknown field");
+      check(comparisons.includes(c.op), at + ".op", "unknown comparison");
+      check(Number.isFinite(c.value), at + ".value", "expected finite number");
+    } else {
+      const sequence = "sequence" in node;
+      const at = p + (sequence ? ".sequence" : ".selector");
+      const children = list<Behavior | BehaviorGuard>(sequence ? node.sequence : node.selector, at);
+      check(children.length > 0, at, "empty behavior group");
+      for (const [i, child] of children.entries()) {
+        const childPath = at + "[" + i + "]";
+        visit(child, childPath, depth + 1, sequence && i < children.length - 1);
+      }
+    }
+  }
+  visit(root, path, 1, false);
+}
+
 function validateMob(mob: Mob, path: string) {
   mapping(mob, path, ["name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior"]);
+  if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
   check(entities.includes(mob.entity), path + ".entity", "unsupported entity");
   if (mob.name !== undefined) text(mob.name, path + ".name");

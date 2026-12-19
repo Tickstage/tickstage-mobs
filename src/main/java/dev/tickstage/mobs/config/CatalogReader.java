@@ -1,5 +1,6 @@
 package dev.tickstage.mobs.config;
 
+import dev.tickstage.mobs.ai.BehaviorTree;
 import dev.tickstage.mobs.ai.Weights;
 import java.io.StringReader;
 import java.util.ArrayList;
@@ -81,7 +82,7 @@ record CatalogReader(String path, Map<?, ?> values) {
     private MobTemplate mob(String id) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -118,7 +119,57 @@ record CatalogReader(String path, Map<?, ?> values) {
                 integer("loseSightTicks", 60, 0, 72000), number("threatDecay", 0.05, 0, 1),
                 number("switchRatio", 1.25, 1, 100), phases, drops,
                 id("faction", text("faction", "neutral")), keepDistance,
-                flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance));
+                flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance),
+                values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null);
+    }
+
+    private static final class TreeReader {
+        private static final Set<String> ACTIONS = Set.of("melee", "cast", "approach", "retreat", "wait");
+        private static final Set<String> EVENTS = Set.of("engage", "damaged", "phaseChange", "targetChange", "released");
+        private static final Set<String> FIELDS = Set.of("health", "distance", "combatTicks");
+        private static final Set<String> OPERATORS = Set.of("lt", "le", "eq", "ne", "ge", "gt");
+        private int count;
+
+        BehaviorTree node(CatalogReader row, int depth, boolean guard) {
+            if (depth > 8) throw new IllegalArgumentException(row.path + ": maximum behavior depth is 8");
+            if (++count > 64) throw new IllegalArgumentException(row.path + ": maximum behavior size is 64 nodes");
+            if (row.values.size() != 1) throw new IllegalArgumentException(row.path + ": expected exactly one node key");
+            String key = row.values.keySet().iterator().next().toString();
+            if (guard) return switch (key) {
+                case "condition" -> condition(row.child(key));
+                case "event" -> new BehaviorTree.Event(choice(row, key, EVENTS));
+                default -> throw row.bad(key, "expected condition or event before the final sequence node");
+            };
+            return switch (key) {
+                case "action" -> new BehaviorTree.Action(choice(row, key, ACTIONS));
+                case "selector", "sequence" -> {
+                    boolean sequence = key.equals("sequence");
+                    var entries = row.rows(key);
+                    if (entries.isEmpty()) throw row.bad(key, "expected at least one node");
+                    var children = new ArrayList<BehaviorTree>();
+                    for (int i = 0; i < entries.size(); i++) {
+                        children.add(node(entries.get(i), depth + 1, sequence && i < entries.size() - 1));
+                    }
+                    yield sequence ? new BehaviorTree.Sequence(children) : new BehaviorTree.Selector(children);
+                }
+                default -> throw row.bad(key, "expected action, selector or sequence");
+            };
+        }
+
+        private BehaviorTree.Condition condition(CatalogReader row) {
+            row.keys("field", "op", "value");
+            String field = row.text("field", null);
+            if (!FIELDS.contains(field) && !field.matches("(mob|combat|phase)\\.[a-z][a-z0-9_.-]{0,47}"))
+                throw row.bad("field", "unknown observation or invalid variable name");
+            return new BehaviorTree.Condition(field, choice(row, "op", OPERATORS),
+                    row.number("value", null, -Double.MAX_VALUE, Double.MAX_VALUE));
+        }
+
+        private String choice(CatalogReader row, String key, Set<String> options) {
+            String value = row.text(key, null);
+            if (!options.contains(value)) throw row.bad(key, "unknown value " + value);
+            return value;
+        }
     }
 
     private Movement movement(double sight, double keepDistance) {

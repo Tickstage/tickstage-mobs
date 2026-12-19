@@ -241,3 +241,67 @@ test("tactics exports an opening chain and a melee phase without overwriting", (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reactive behavior emits nested choices, scoped variables, all actions and events", () => {
+  const yaml = mobsYaml({ mobs: { guard: { entity: "HUSK", behavior: { selector: [
+    { sequence: [{ event: "damaged" }, { condition: { field: "health", op: "le", value: 0.25 } }, { action: "retreat" }] },
+    { sequence: [{ event: "engage" }, { condition: { field: "distance", op: "lt", value: 8 } }, { action: "cast" }] },
+    { sequence: [{ event: "phaseChange" }, { condition: { field: "combatTicks", op: "ge", value: 10 } }, { action: "approach" }] },
+    { sequence: [{ event: "released" }, { condition: { field: "phase.chain-2", op: "ne", value: -1 } }, { action: "melee" }] },
+    { sequence: [{ event: "targetChange" }, { condition: { field: "combat.score.a", op: "gt", value: 2 } },
+      { condition: { field: "mob.last_hit", op: "eq", value: 0 } }, { action: "wait" }] },
+  ] } } } });
+  assert.match(yaml, /"behavior":\s+"selector":\s+-\s+"sequence":/);
+  assert.match(yaml, /"field": "phase.chain-2"/);
+  assert.match(yaml, /"event": "targetChange"/);
+  assert.equal(yaml.match(/"action":/g)?.length, 5);
+});
+
+test("behavior rejects malformed nodes and nonterminal direct sequence actions", () => {
+  for (const behavior of [1, [], null, {}, { event: "engage", action: "wait" }])
+    rejectMob({ behavior }, "behavior");
+  rejectMob({ behavior: { foo: "melee" } }, "behavior.foo");
+  rejectMob({ behavior: { sequence: [] } }, "behavior.sequence");
+  rejectMob({ behavior: { selector: "melee" } }, "behavior.selector");
+  rejectMob({ behavior: { event: "damage" } }, "behavior.event");
+  rejectMob({ behavior: { action: "return_home" } }, "behavior.action");
+  rejectMob({ behavior: { sequence: [{ action: "cast" }, { action: "wait" }] } }, "behavior.sequence[0].action");
+  rejectMob({ behavior: { sequence: [{ event: "engage" }] } }, "behavior.sequence[0].event");
+  rejectMob({ behavior: { selector: [{ event: "engage" }] } }, "behavior.selector[0].event");
+  rejectMob({ behavior: { sequence: [{ event: "bad" }, { action: "wait" }] } }, "behavior.sequence[0].event");
+  rejectMob({ behavior: { sequence: [{ selector: [{ action: "cast" }] }, { action: "wait" }] } },
+    "behavior.sequence[0].selector");
+  rejectMob({ behavior: { selector: [null] } }, "behavior.selector[0]");
+  rejectMob({ phases: [{ id: "first", behavior: { action: "wait" } }] }, "phases[0].behavior");
+});
+
+test("behavior condition fields follow Memory key rules and require finite values", () => {
+  const max = `mob.${"a".repeat(48)}` as const;
+  const condition = { field: "health", op: "lt", value: 1 } as const;
+  defineMobs({ mobs: { guard: { entity: "HUSK", behavior: { sequence: [
+    { condition: { ...condition, field: max } }, { selector: [{ action: "melee" }, { action: "wait" }] },
+  ] } } } });
+  const reject = (condition: unknown, key: string) => rejectMob(
+    { behavior: { sequence: [{ condition }, { action: "wait" }] } }, "behavior.sequence[0].condition." + key);
+  for (const field of ["hp", "world.x", "combat.", "mob.1", "phase.X", max + "x", 3])
+    reject({ ...condition, field }, "field");
+  for (const value of [Infinity, NaN, "1", false, null]) reject({ ...condition, value }, "value");
+  reject({ ...condition, op: ">=" }, "op");
+  reject({ field: "health", op: "lt" }, "value");
+  reject({ ...condition, extra: 1 }, "extra");
+});
+
+test("behavior caps total occurrences and depth including root independently per mob", () => {
+  const action = { action: "wait" } as const;
+  const group = { selector: Array.from({ length: 63 }, () => action) };
+  const mob = { entity: "HUSK", behavior: group } as const;
+  defineMobs({ mobs: { one: mob, two: mob } });
+  rejectMob({ behavior: { selector: [...group.selector, action] } }, "behavior.selector[63]");
+  let behavior: NonNullable<Mob["behavior"]> = action;
+  for (let i = 1; i < 8; i++) behavior = { selector: [behavior] };
+  defineMobs({ mobs: { deep: { entity: "HUSK", behavior } } });
+  rejectMob({ behavior: { selector: [behavior] } }, "behavior" + ".selector[0]".repeat(8));
+  const cycle: { selector: unknown[] } = { selector: [] };
+  cycle.selector.push(cycle);
+  rejectMob({ behavior: cycle }, "behavior" + ".selector[0]".repeat(8));
+});

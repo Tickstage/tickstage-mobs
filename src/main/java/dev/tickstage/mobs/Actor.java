@@ -16,6 +16,7 @@ final class Actor {
     final MobTemplate spec;
     final String spawner;
     final Brain brain;
+    final Reaction reaction;
     final Location home;
     private final SkillBridge skills;
     private Brain.Decision last;
@@ -42,6 +43,7 @@ final class Actor {
         navigation = new GroundNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(spec.name(), BarColor.RED, BarStyle.SOLID) : null;
+        reaction = new Reaction(spec.behavior());
         brain = new Brain(spec.threatDecay());
     }
 
@@ -52,7 +54,7 @@ final class Actor {
     }
 
     String trace() {
-        return snapshot() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
+        return snapshot() + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
                 + " pool=" + planner.trace();
@@ -73,6 +75,7 @@ final class Actor {
 
     private void restore() {
         memory.endCombat();
+        reaction.reset();
         phases.reset();
         hide();
         resetPlan();
@@ -111,6 +114,7 @@ final class Actor {
             planner.released(pending, ticket.releaseTick(submitted, tick, status));
             lastRelease = pending.id();
             releases++;
+            reaction.signal("released");
             pending = null;
         }
         castResult = status.phase();
@@ -128,6 +132,7 @@ final class Actor {
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
             memory.nextPhase();
+            reaction.signal("phaseChange");
             skills.cancel(id());
             resetPlan();
         }
@@ -159,9 +164,13 @@ final class Actor {
         if (before != state) {
             stop();
             engagedAt = tick;
-            if (state == Brain.State.COMBAT) encounter++;
+            if (state == Brain.State.COMBAT) {
+                encounter++;
+                reaction.signal("engage");
+            }
             if (before == Brain.State.COMBAT) {
                 memory.endCombat();
+                reaction.reset();
                 skills.clearOwned(id());
                 resetPlan();
                 hide();
@@ -169,6 +178,22 @@ final class Actor {
             if (state == Brain.State.RETURNING) returnSince = tick;
             if (state == Brain.State.IDLE) restore();
         }
+        if (last.target() != null && !Objects.equals(previousTarget, last.target())) reaction.signal("targetChange");
+        boolean explicitWait = false;
+        if (spec.behavior() != null && state == Brain.State.COMBAT && ticket == null && last.target() != null) {
+            var original = last;
+            boolean evaluated = false;
+            for (var seen : observed) {
+                if (seen.visible() && seen.id().equals(original.target())) {
+                    evaluated = true;
+                    last = reaction.apply(original, Math.min(1, mob.getHealth() / spec.health()),
+                            seen.distance(), tick - engagedAt, memory);
+                    explicitWait = last != original && last.action() == Brain.Action.WAIT;
+                    break;
+                }
+            }
+            if (!evaluated) reaction.skip();
+        } else reaction.skip();
         double speed = spec.speed() * current.speedMultiplier();
         if (state == Brain.State.RETURNING) {
             if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
@@ -198,7 +223,7 @@ final class Actor {
             castResult = "UNAVAILABLE";
             return true;
         }
-        if (ticket != null) {
+        if (ticket != null || explicitWait) {
             stop();
             return true;
         }

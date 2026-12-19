@@ -9,6 +9,19 @@ final class Memory {
         return Map.copyOf(values.getOrDefault(scope, Map.of()));
     }
 
+    double read(String path) {
+        int dot = path.indexOf('.');
+        if (dot < 1) return Double.NaN;
+        var scope = switch (path.substring(0, dot)) {
+            case "mob" -> MobsApi.Scope.MOB;
+            case "combat" -> MobsApi.Scope.COMBAT;
+            case "phase" -> MobsApi.Scope.PHASE;
+            default -> null;
+        };
+        if (scope == null) return Double.NaN;
+        return values.getOrDefault(scope, Map.of()).getOrDefault(path.substring(dot + 1), 0.0);
+    }
+
     boolean write(MobsApi.Scope scope, String key, double value) {
         if (key == null || !key.matches("[a-z][a-z0-9_.-]{0,47}") || !Double.isFinite(value)) return false;
         var data = values.computeIfAbsent(scope, ignored -> new HashMap<>());

@@ -291,3 +291,47 @@ const catalog = defineMobs({
 - `model.yawOffset` 为可选的水平朝向修正角，单位为度，范围为 -180 到 180，支持小数。默认 0 保留原生朝向。若模型制作时的正面与实体方向相反，可设为 180。
 - `model.animations` 可省略，也可只填写需要的动作。允许的键为 `idle`、`walk`、`melee`、`cast`、`hurt` 和 `phaseChange`，分别对应待机、移动、近战、施法、受伤和阶段变化。值允许大小写英文字母、数字、下划线、点和连字符，长度 1 到 96。
 - 子模板重写 `model` 时整段替换，仍须填写模型 ID。
+
+## 事件规则与变量写入
+
+在模板上添加 `rules` 即可让事件更新变量，再通过行为树读取。未配置规则时可省略整个字段。子模板填写 rules 时会替换父模板的整份规则列表。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    sentinel: {
+      entity: "HUSK",
+      keepDistance: 2,
+      rules: [
+        { event: "damaged", actions: [{ op: "add", key: "combat.hits", value: 1 }] },
+        {
+          event: "pulse",
+          conditions: [{ field: "combat.hits", op: "ge", value: 3 }],
+          actions: [
+            { op: "set", key: "phase.alert", value: 1 },
+            { op: "set", key: "combat.hits", value: 0 },
+          ],
+          cooldownTicks: 40,
+        },
+      ],
+      behavior: { sequence: [
+        { condition: { field: "phase.alert", op: "eq", value: 1 } },
+        { action: "retreat" },
+      ] },
+    },
+  },
+});
+```
+
+每个模板可配置 1 到 32 条规则。上例按受伤事件累加计数，达到 3 后将当前阶段标记为警戒并清零计数。目标过近时，行为树可以据此优先后撤。
+
+| 字段 | 规则 |
+|---|---|
+| event | 必填。可用 engage、damaged、phaseChange、targetChange、released，以及仅供规则使用的 pulse。每次能看到战斗目标并执行决策时触发 pulse |
+| conditions | 可选，填写时为 1 到 8 项。每项直接填写行为树条件的 field、op、value，须全部满足 |
+| actions | 必填，1 到 8 项。每项都要设置 op、key 和有限数字 value。set 赋值，add 加上该值，multiply 乘以该值 |
+| cooldownTicks | 规则冷却，默认 0，允许 0 到 72000 的整数 |
+
+写入键必须使用 `mob.`、`combat.` 或 `phase.` 前缀。其后是 1 到 48 个字符的变量名，首字符为小写英文字母，其余可以是小写英文字母、数字、下划线、点或连字符。生命比例、距离和战斗时长只用于条件判断。作用域分别对应当前实体、当前战斗和当前阶段。

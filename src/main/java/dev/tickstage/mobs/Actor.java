@@ -55,7 +55,7 @@ final class Actor {
                 ? new GroundNavigation(mob, home, spec) : new SpatialNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(displayName, BarColor.RED, BarStyle.SOLID) : null;
-        reaction = new Reaction(spec.behavior());
+        reaction = new Reaction(spec.behavior(), spec.rules().isEmpty() ? null : new EventRules(spec.rules()));
         appearance = new Appearance(spec.model(), mob, models);
         brain = new Brain(spec.threatDecay());
     }
@@ -73,9 +73,18 @@ final class Actor {
                 brain.target(), mob.getHealth(), encounter, last == null ? "-" : last.action().name(), castResult);
     }
 
+    private Map<String, Double> variables() {
+        Map<String, Double> values = new TreeMap<>();
+        for (var scope : MobsApi.Scope.values()) {
+            String prefix = scope.name().toLowerCase(Locale.ROOT) + ".";
+            memory.snapshot(scope).forEach((k, v) -> values.put(prefix + k, v));
+        }
+        return values;
+    }
+
     String trace() {
         return describe() + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
-                + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
+                + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
                 + " pool=" + planner.trace() + " shares=" + contribution.shares();
@@ -230,14 +239,14 @@ final class Actor {
         }
         if (last.target() != null && !Objects.equals(previousTarget, last.target())) reaction.signal("targetChange");
         boolean explicitWait = false;
-        if (spec.behavior() != null && state == Brain.State.COMBAT && ticket == null && last.target() != null) {
+        if ((spec.behavior() != null || !spec.rules().isEmpty()) && state == Brain.State.COMBAT && last.target() != null) {
             var original = last;
             boolean evaluated = false;
             for (var seen : observed) {
                 if (seen.visible() && seen.id().equals(original.target())) {
                     evaluated = true;
                     last = reaction.apply(original, Math.min(1, mob.getHealth() / traits.maxHealth()),
-                            seen.distance(), tick - engagedAt, memory);
+                            seen.distance(), tick - engagedAt, memory, tick, ticket == null);
                     explicitWait = last != original && last.action() == Brain.Action.WAIT;
                     break;
                 }

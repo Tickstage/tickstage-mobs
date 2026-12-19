@@ -42,6 +42,7 @@ mobs:
 | movement | 见下表 | 地面、飞行和游泳模式，战斗侧移、搜索与寻路间隔 |
 | bossBar | false | 是否显示首领血条，布尔值 |
 | weights | 各项 1 | 动作评分倍率，阶段可以逐项覆盖 |
+| rules | 省略 | 战斗事件触发的变量写入规则，可单独使用或为行为树提供条件 |
 | behavior | 省略 | 可选反应式行为树，未选中动作时沿用评分结果 |
 | phases | 单个 default 阶段 | 非空列表，按生命阈值降序 |
 | drops | 空列表 | 独立概率掉落，替换原版掉落并清零经验 |
@@ -239,6 +240,40 @@ mobs:
 `field` 支持 `health`（自身生命比例）、`distance`（目标距离，单位格）、`combatTicks`（本轮交战经过的 tick 数）以及 `mob.变量名`、`combat.变量名`、`phase.变量名`。变量名须以小写英文字母开头，后续可用小写英文字母、数字、下划线、点或连字符，最长 48 个字符。未写入的变量按 0 读取。`op` 支持 lt、le、eq、ne、ge、gt，依次表示小于、小于等于、等于、不等于、大于等于和大于。
 
 每轮决策间的同名事件合并为一次。跳过行为树时也会清空本轮事件。通过 `/tmobs trace <uuid>` 查看本次动作来源 `source`、匹配次数 `treeMatches` 和最近匹配 `lastTree`。
+
+## 战斗事件与变量
+
+在模板内填写 `rules`，定义 1 至 32 条规则。每次战斗决策看得见当前目标时，按配置顺序检查规则，再用更新后的变量判断行为树。没有行为树也可以使用规则。子模板显式填写 `rules` 会替换父模板整份列表。
+
+下例在受伤且生命不高于 50% 时，给当前战斗的计数加 1。计数达到 2 后，只要距离和冷却允许，行为树就优先选择近战。每条规则独立计算冷却。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    rules:
+      - event: damaged
+        conditions:
+          - {field: health, op: le, value: 0.5}
+        actions:
+          - {op: add, key: combat.hits, value: 1}
+        cooldownTicks: 20
+    behavior:
+      sequence:
+        - condition: {field: combat.hits, op: ge, value: 2}
+        - action: melee
+```
+
+| 字段 | 约束与用途 |
+|---|---|
+| event | 必填，支持行为树的 5 种事件和规则专用的 pulse。pulse 在每次目标可见的战斗决策时触发 |
+| conditions | 可省略。填写时要求 1–8 个条件全部通过。每项直接填写 field、op、value，含义与行为树条件相同 |
+| actions | 必填，按顺序写入 1–8 次。每项填写 op、key 和有限数值 value |
+| cooldownTicks | 整数 0–72000，默认 0。仅在写入成功后开始冷却 |
+
+`op` 支持 `set`（赋值）、`add`（加上给定数值）和 `multiply`（乘以给定数值）。`key` 使用行为树的变量名格式。变量前缀 `mob.` 表示当前实例，`combat.` 表示当前战斗，`phase.` 表示当前阶段。每个作用域最多 64 个非零变量，写入 0 会删除对应变量。
+
+同一条规则里的后续写入能读到前面的结果。若任一步超过变量数量限制或产生非有限数值，整条规则的写入都不生效。通过 `/tmobs trace <uuid>` 查看成功次数 `ruleHits`、失败次数 `ruleFailures` 和最近一次执行记录 `lastRule`。
 
 ## 阶段与技能依赖
 

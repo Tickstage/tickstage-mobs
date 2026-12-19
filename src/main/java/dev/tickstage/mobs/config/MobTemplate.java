@@ -11,7 +11,19 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
                           List<Phase> phases, List<Drop> drops, String faction,
                           double keepDistance, boolean bossBar, int assistRadius, Movement movement,
                           BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
-                          ModelSpec model) {
+                          ModelSpec model, List<EventRule> rules) {
+    public MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                       double damage, double reach, int attackTicks, double sight, double leash,
+                       int loseSightTicks, double threatDecay, double switchRatio,
+                       List<Phase> phases, List<Drop> drops, String faction,
+                       double keepDistance, boolean bossBar, int assistRadius, Movement movement,
+                       BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
+                       ModelSpec model) {
+        this(id, name, entity, health, speed, damage, reach, attackTicks, sight, leash, loseSightTicks,
+                threatDecay, switchRatio, phases, drops, faction, keepDistance, bossBar, assistRadius,
+                movement, behavior, growth, squad, rewards, model, List.of());
+    }
+
     public MobTemplate(String id, String name, EntityType entity, double health, double speed,
                        double damage, double reach, int attackTicks, double sight, double leash,
                        int loseSightTicks, double threatDecay, double switchRatio,
@@ -85,5 +97,6 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
     public MobTemplate {
         phases = List.copyOf(phases);
         drops = List.copyOf(drops);
+        rules = List.copyOf(rules);
     }
 }

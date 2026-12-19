@@ -66,7 +66,7 @@ public sealed interface BehaviorTree {
         return null;
     }
 
-    private static boolean compare(double actual, String op, double value) {
+    static boolean compare(double actual, String op, double value) {
         if (!Double.isFinite(actual) || !Double.isFinite(value)) return false;
         return switch (op) {
             case "lt" -> actual < value;

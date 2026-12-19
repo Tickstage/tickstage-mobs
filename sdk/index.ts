@@ -8,10 +8,28 @@ export type Weights = Readonly<Partial<Record<typeof weightKeys[number], number>
 
 const behaviorEvents = ["engage", "damaged", "phaseChange", "targetChange", "released"] as const;
 const comparisons = ["lt", "le", "eq", "ne", "ge", "gt"] as const;
+const ruleEvents = [...behaviorEvents, "pulse"] as const;
+const ruleOperations = ["set", "add", "multiply"] as const;
+const variableKey = /^(mob|combat|phase)\.[a-z][a-z0-9_.-]{0,47}$/;
+export type VariableKey = `${"mob" | "combat" | "phase"}.${string}`;
+
 export interface BehaviorCondition {
-  field: "health" | "distance" | "combatTicks" | `${"mob" | "combat" | "phase"}.${string}`;
+  field: "health" | "distance" | "combatTicks" | VariableKey;
   op: typeof comparisons[number];
   value: number;
+}
+
+export interface RuleAction {
+  op: typeof ruleOperations[number];
+  key: VariableKey;
+  value: number;
+}
+
+export interface Rule {
+  event: typeof ruleEvents[number];
+  conditions?: readonly BehaviorCondition[];
+  actions: readonly RuleAction[];
+  cooldownTicks?: number;
 }
 
 export type BehaviorGuard = { condition: BehaviorCondition } | { event: typeof behaviorEvents[number] };
@@ -108,6 +126,7 @@ interface MobFields {
   model?: Model;
   squad?: Squad;
   behavior?: Behavior;
+  rules?: readonly Rule[];
   movement?: Movement;
   growth?: Growth;
   name?: string;
@@ -263,6 +282,42 @@ function validateMovement(movement: Movement, path: string, entity: typeof entit
     check(typeof movement.investigate === "boolean", path + ".investigate", "expected boolean");
 }
 
+function validateCondition(condition: BehaviorCondition, path: string) {
+  mapping(condition, path, ["field", "op", "value"]);
+  text(condition.field, path + ".field");
+  check(["health", "distance", "combatTicks"].includes(condition.field)
+    || variableKey.test(condition.field), path + ".field", "unknown field");
+  check(comparisons.includes(condition.op), path + ".op", "unknown comparison");
+  check(Number.isFinite(condition.value), path + ".value", "expected finite number");
+}
+
+function validateRules(rules: readonly Rule[], path: string) {
+  const entries = list(rules, path);
+  check(entries.length >= 1 && entries.length <= 32, path, "expected 1 to 32 rules");
+  for (const [i, rule] of entries.entries()) {
+    const p = path + "[" + i + "]";
+    mapping(rule, p, ["event", "conditions", "actions", "cooldownTicks"]);
+    check(ruleEvents.includes(rule.event), p + ".event", "unknown rule event");
+    range(rule.cooldownTicks, p + ".cooldownTicks", 0, 72000, true);
+    if (rule.conditions !== undefined) {
+      const conditions = list(rule.conditions, p + ".conditions");
+      check(conditions.length >= 1 && conditions.length <= 8, p + ".conditions", "expected 1 to 8 conditions");
+      for (const [j, condition] of conditions.entries())
+        validateCondition(condition, p + ".conditions[" + j + "]");
+    }
+    const actions = list(rule.actions, p + ".actions");
+    check(actions.length >= 1 && actions.length <= 8, p + ".actions", "expected 1 to 8 actions");
+    for (const [j, action] of actions.entries()) {
+      const at = p + ".actions[" + j + "]";
+      mapping(action, at, ["op", "key", "value"]);
+      check(ruleOperations.includes(action.op), at + ".op", "unknown rule operation");
+      text(action.key, at + ".key");
+      check(variableKey.test(action.key), at + ".key", "invalid variable key");
+      check(Number.isFinite(action.value), at + ".value", "expected finite number");
+    }
+  }
+}
+
 function validateBehavior(root: Behavior, path: string) {
   let count = 0;
   function visit(node: Behavior | BehaviorGuard, p: string, depth: number, guard: boolean) {
@@ -278,14 +333,7 @@ function validateBehavior(root: Behavior, path: string) {
     } else if ("event" in node) {
       check(behaviorEvents.includes(node.event), p + ".event", "unknown event");
     } else if ("condition" in node) {
-      const c = node.condition;
-      const at = p + ".condition";
-      mapping(c, at, ["field", "op", "value"]);
-      text(c.field, at + ".field");
-      check(["health", "distance", "combatTicks"].includes(c.field)
-        || /^(mob|combat|phase)\.[a-z][a-z0-9_.-]{0,47}$/.test(c.field), at + ".field", "unknown field");
-      check(comparisons.includes(c.op), at + ".op", "unknown comparison");
-      check(Number.isFinite(c.value), at + ".value", "expected finite number");
+      validateCondition(node.condition, p + ".condition");
     } else {
       const sequence = "sequence" in node;
       const at = p + (sequence ? ".sequence" : ".selector");
@@ -369,7 +417,8 @@ function validateLootTables(tables: Catalog["lootTables"]) {
 function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules"]);
+  if (mob.rules !== undefined) validateRules(mob.rules, path + ".rules");
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
   validateGrowth(mob.growth, path + ".growth");

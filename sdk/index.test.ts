@@ -638,3 +638,62 @@ test("model yaw offset preserves native orientation and accepts finite signed de
   for (const yawOffset of [-180.1, 180.1, Infinity, NaN, "90", true, null])
     rejectMob({ model: { id: "guard", yawOffset } }, "model.yawOffset");
 });
+
+test("rules preserve ordered events, conditions and variable updates, including pulse", () => {
+  const yaml = mobsYaml({ mobs: {
+    guard: { entity: "HUSK", rules: [
+      { event: "engage", actions: [{ op: "set", key: "combat.hits", value: 0 }] },
+      { event: "damaged", actions: [{ op: "add", key: "combat.hits", value: 1 }] },
+      { event: "targetChange", actions: [{ op: "set", key: "mob.target-2", value: -1 }] },
+      { event: "released", actions: [{ op: "multiply", key: "phase.power", value: 1.25 }] },
+      { event: "phaseChange", cooldownTicks: 72000, actions: [{ op: "set", key: "phase.power", value: 2 }] },
+      { event: "pulse", cooldownTicks: 0, conditions: [
+        { field: "combat.hits", op: "ge", value: 1 }, { field: "health", op: "le", value: 0.5 },
+      ], actions: [{ op: "add", key: "mob.score.1", value: 3 }, { op: "set", key: "combat.hits", value: 0 }] },
+    ] },
+    child: { extends: "guard" },
+  } });
+  assert.equal(yaml.match(/"event":/g)?.length, 6);
+  assert.equal(yaml.match(/"cooldownTicks":/g)?.length, 2);
+  assert.match(yaml, /"event": "pulse"[\s\S]*"field": "combat.hits"[\s\S]*"key": "mob.score.1"[\s\S]*"key": "combat.hits"/);
+  rejectMob({ behavior: { sequence: [{ event: "pulse" }, { action: "wait" }] } }, "behavior.sequence[0].event");
+});
+
+test("rule and child limits are inclusive, with omitted conditions allowed", () => {
+  const condition = { field: "combatTicks", op: "gt", value: 0 } as const;
+  const action = { key: "phase.x", op: "add", value: 1 } as const;
+  const rule = { event: "pulse", actions: Array.from({ length: 8 }, () => action),
+    conditions: Array.from({ length: 8 }, () => condition) } as const;
+  const rules = Array.from({ length: 32 }, () => rule);
+  defineMobs({ mobs: { guard: { entity: "HUSK", rules } } });
+  for (const invalid of [[], [...rules, rule], {}, null]) rejectMob({ rules: invalid }, "rules");
+  for (const conditions of [[], [...rule.conditions, condition], {}, null])
+    rejectMob({ rules: [{ ...rule, conditions }] }, "rules[0].conditions");
+  for (const actions of [[], [...rule.actions, action], {}, null])
+    rejectMob({ rules: [{ ...rule, actions }] }, "rules[0].actions");
+  rejectMob({ rules: [{ event: "engage" }] }, "rules[0].actions");
+  rejectMob({ rules: [{ actions: [action] }] }, "rules[0].event");
+  rejectMob({ phases: [{ id: "one", rules }] }, "phases[0].rules");
+  rejectMob({ rules: [{ ...rule, event: "tick" }] }, "rules[0].event");
+  rejectMob({ rules: [{ ...rule, priority: 1 }] }, "rules[0].priority");
+  for (const cooldownTicks of [-1, 1.5, 72001, NaN, "1"])
+    rejectMob({ rules: [{ ...rule, cooldownTicks }] }, "rules[0].cooldownTicks");
+});
+
+test("rule conditions share behavior comparisons but actions only write scoped variables", () => {
+  const action = { key: "mob.x", op: "set", value: 1 };
+  const condition = { field: "distance", op: "lt", value: 4 };
+  const rule = { event: "damaged", actions: [action] };
+  for (const [field, invalid] of Object.entries({
+    field: ["hp", "mob.", "combat.Bad", "world.x"], op: ["<", "set"], value: [NaN, Infinity, "2"], unknown: [1],
+  })) for (const value of invalid)
+    rejectMob({ rules: [{ ...rule, conditions: [{ ...condition, [field]: value }] }] }, "rules[0].conditions[0]." + field);
+  for (const [field, invalid] of Object.entries({
+    key: ["health", "combatTicks", "distance", "target.x", "mob.X", "combat.", "phase." + "a".repeat(49)],
+    op: ["divide", "eq"], value: [NaN, -Infinity, true, "1"], unknown: [1],
+  })) for (const value of invalid)
+    rejectMob({ rules: [{ ...rule, actions: [{ ...action, [field]: value }] }] }, "rules[0].actions[0]." + field);
+  rejectMob({ rules: [{ ...rule, actions: [{ key: "phase.x", op: "set" }] }] }, "rules[0].actions[0].value");
+  rejectMob({ rules: [{ ...rule, actions: [{ op: "add", value: 0 }] }] }, "rules[0].actions[0].key");
+  rejectMob({ rules: [{ ...rule, actions: [{ key: "combat.x", value: 0 }] }] }, "rules[0].actions[0].op");
+});

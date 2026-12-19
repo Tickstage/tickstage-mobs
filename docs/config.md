@@ -23,6 +23,7 @@ mobs:
 | extends | 省略 | 单个父模板 ID |
 | growth | 省略 | 生成时确定等级、精英状态、最大生命与近战伤害 |
 | entity | 继承后必填 | ZOMBIE、HUSK、VINDICATOR、SKELETON、WITHER_SKELETON、BLAZE、GUARDIAN、DROWNED |
+| integrations | 省略 | 外部区域保护和属性服务 |
 | model | 省略 | ModelEngine 模型 ID 和动作映射 |
 | name | 模板 ID | 非空显示名，支持 `{level}` 和 `{elite}` |
 | health | 20 | 最大生命，0.1–1024 |
@@ -86,6 +87,22 @@ mobs:
 | eliteHealth、eliteDamage | 1 | 精英生命与近战伤害倍率，范围 1 至 10 |
 
 最终数值按 `(基础值 + (等级 - 1) × 每级增量) × 倍率` 计算。普通个体倍率为 1。生命上限为 1024，近战伤害上限为 2048。技能等级仍由阶段的技能配置决定。
+
+## 可选外部服务
+
+在模板内填写 `integrations` 按 ID 请求区域保护或属性服务。两项均可单独配置。指定后须确保服务器已经提供相应服务。服务 ID 采用模板 ID 的格式，最长 96 个字符。省略不使用的项目。若子模板需要清除父模板的这两项依赖，可以填写 `integrations: {}`。
+
+```yaml
+mobs:
+  guard:
+    entity: HUSK
+    integrations:
+      region: worldguard
+      attributes: "custom:stats"
+```
+
+- `region` 使用 `worldguard` 或其他可用区域服务 ID。区域保护用于检查生成和选敌。
+- `attributes` 指定属性服务。示例中的 `custom:stats` 需替换为服务器实际提供的 ID。
 
 ## 可选模型与动画
 
@@ -494,10 +511,27 @@ mobs:
 | table | 必填 | 对应的 lootTables 表 ID |
 | minShare | 0 | 个人伤害贡献占比下限，0 至 1。即使设置为 0，也需要有正贡献 |
 | radius | 48 | 结算时玩家与死亡位置的最大距离，1 至 256 格 |
+| money | 省略 | 附加货币数额，必须大于 0 且不超过 1000000000，需要经济服务 |
+| customItem | 省略 | 附加物品 ID，需要对应物品服务。使用带命名空间的小写 ID，如 `custom:token` |
+| customAmount | 1 | 自定义物品数量，整数 1–64，仅可与 customItem 一起填写 |
 
 贡献来自本轮战斗中可归因给玩家的有效伤害，单次按事件最终伤害和剩余生命的较小值计算。归位中的伤害不计入贡献。可用 `/tmobs trace <uuid>` 查看 `shares`。死亡结算时，同世界且在范围内的合格玩家达到贡献门槛后，各自独立抽取表中的每项奖励。奖励优先放入背包，放不下的物品在玩家位置掉落并设置物品所有者。
 
 `pity` 是每个条目的保底次数，整数 0–10000，默认 0 关闭。上例每次合格结算有 20% 概率获得两颗绿宝石。连续四次未中，第五次必得，中奖即重置。保底按玩家 UUID、表 ID 和条目 ID 独立累计，多个模板引用相同的表和条目时共用计数。计数在正常关服时写入 `reward-state.tsv`，请勿在运行中修改该文件。
+
+### 附加货币与自定义物品
+
+在上例的 `guard` 模板中，可以改用以下 `rewards`。每名符合贡献和距离门槛的玩家会额外获得 25 单位货币和 2 个自定义物品。附加奖励独立于奖励表中的随机抽取与保底，仍须填写 `table`。货币和物品可以只配其中一项。不需要货币奖励时省略 `money`，显式填写 0 会被拒绝。
+
+```yaml
+rewards:
+  table: ruins
+  minShare: 0.1
+  radius: 32
+  money: 25
+  customItem: "custom:token"
+  customAmount: 2
+```
 
 ## 固定点、区域与波次生成
 
@@ -555,3 +589,14 @@ natural:
 每刻根据各成员实际损失的生命比例扣减池子，护盾吸收的部分不计入共享扣血。池子接管成员生命，外部直接给单体加血不会回复池子。不同成员配置的无人等待时间不同时取最大值。范围以各自出生点为中心，半径为 leash。目标失去视线和全员离场分别处理。
 
 同一池的个人贡献合并计算。致死成员决定整组的奖励配置，其他成员按移除回收，不重复掉落。建议为同一池的成员配置相同的奖励。按实例执行 reset 会重置整个池；普通 remove 只移除指定成员和它的召唤物。
+
+### 可选服务与失败处理
+
+`integrations.region: worldguard` 需要 WorldGuard 与 WorldEdit。生成按位置查询 mob-spawning，选敌和执行动作前按玩家位置查询 mob-damage。已经释放的范围技能仍由技能及保护插件控制。未指定区域服务的模板不额外查询。
+
+其他插件可声明依赖 TickstageMobs，用 Bukkit ServicesManager 注册 `dev.tickstage.mobs.MobProviders` 的嵌套接口，编译时引用插件，不打包其类。注册后直接生效，启动时的缺失提示可用 `/tmobs validate` 复核。所有调用在主线程，不能阻塞。
+
+- `Attributes.id()` 对应 attributes。adjust 在成长结算后调用，保留等级及精英标志，生命范围 0.1–1024，近战伤害 0–2048。
+- `Regions.id()` 对应 region。spawnAllowed 检查出生点，combatAllowed 检查玩家。worldguard 是保留名。
+- `Items.id()` 对应自定义物品的命名空间。create 接收完整 ID，在验证和生成期间也可能调用，必须无副作用。没有对应注册时查询 ItemsAdder。
+- money 通过 Vault Economy 发放。自定义物品与货币各按个人贡献和距离资格独立结算一次，不随表内每次抽奖重复。服务缺失时拒绝新生成。结算时服务失效会记录失败，不回滚其他奖励，不自动重试。performance 显示 deposits、customItems、rewardFailures。

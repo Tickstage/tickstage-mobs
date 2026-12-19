@@ -95,6 +95,14 @@ export interface Rewards {
   table: string;
   minShare?: number;
   radius?: number;
+  money?: number;
+  customItem?: `${string}:${string}`;
+  customAmount?: number;
+}
+
+export interface Integrations {
+  region?: string;
+  attributes?: string;
 }
 
 export interface Movement {
@@ -154,6 +162,7 @@ export type Mob = MobFields & (
 );
 
 interface MobFields {
+  integrations?: Integrations;
   cadence?: Cadence;
   model?: Model;
   squad?: Squad;
@@ -498,7 +507,14 @@ function validateLootTables(tables: Catalog["lootTables"]) {
 function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
     "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
-    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence"]);
+    "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad", "model", "rules", "boss", "cadence",
+    "integrations"]);
+  if (mob.integrations !== undefined) {
+    const p = path + ".integrations";
+    mapping(mob.integrations, p, ["region", "attributes"]);
+    if (mob.integrations.region !== undefined) id(mob.integrations.region, p + ".region");
+    if (mob.integrations.attributes !== undefined) id(mob.integrations.attributes, p + ".attributes");
+  }
   if (mob.rules !== undefined) validateRules(mob.rules, path + ".rules");
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
@@ -564,11 +580,22 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   }
   if (mob.rewards !== undefined) {
     const p = path + ".rewards";
-    mapping(mob.rewards, p, ["table", "minShare", "radius"]);
+    mapping(mob.rewards, p, ["table", "minShare", "radius", "money", "customItem", "customAmount"]);
     id(mob.rewards.table, p + ".table");
     check(tables !== undefined && Object.hasOwn(tables, mob.rewards.table), p + ".table", "unknown loot table");
     range(mob.rewards.minShare, p + ".minShare", 0, 1);
     range(mob.rewards.radius, p + ".radius", 1, 256);
+    if (mob.rewards.money !== undefined) {
+      const money = mob.rewards.money;
+      check(Number.isFinite(money) && money > 0 && money <= 1e9, p + ".money", "expected amount in (0, 1e9]");
+    }
+    if (mob.rewards.customItem !== undefined) {
+      id(mob.rewards.customItem, p + ".customItem");
+      check(mob.rewards.customItem.includes(":"), p + ".customItem", "expected namespaced ID");
+      range(mob.rewards.customAmount, p + ".customAmount", 1, 64, true);
+    } else {
+      check(mob.rewards.customAmount === undefined, p + ".customAmount", "requires customItem");
+    }
   }
 }
 

@@ -407,3 +407,31 @@ const behavior: Behavior = {
 - 每个轨道从启动时或本轨上一步行动时开始计时。轨道同时计时，决策按轮转顺序最多选择一个合法动作。未到期时等待，不可用的动作跳过。
 
 运行 `node sdk/routine.ts ./routine-output` 生成 80 点生命的 patrol 模板。进战后若目标始终在近战范围外且没有受到伤害，第一轨在等待 20 tick 后请求接近，第二轨在等待 30 tick 后请求等待。第一轨第二次请求接近的时间从本轨第一次行动起再计算 20 tick。实际执行时点由服务器决策频率和动作可用性决定。
+
+## 区域、属性与额外个人奖励
+
+在模板的 `integrations` 中声明需要的区域和属性服务。两项可分别省略。服务 ID 遵循模板 ID 规则，最长 96 个字符。区域服务可填写 `worldguard` 或其他已注册服务 ID。属性服务填写已注册服务 ID。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    guard: {
+      entity: "HUSK",
+      integrations: { region: "worldguard", attributes: "rpg:stats" },
+      rewards: { table: "patrol", money: 12.5, customItem: "custom:token", customAmount: 2 },
+    },
+  },
+  lootTables: { patrol: [{ id: "base", material: "EMERALD" }] },
+});
+```
+
+| rewards 字段 | 规则 |
+|---|---|
+| table | 仍须引用已定义的奖励表 |
+| money | 省略时不发货币。显式填写时必须为正数，最多 1,000,000,000，允许小数 |
+| customItem | 带命名空间的小写 ID，例如 custom:token。冒号两侧均以小写英文字母开头，含冒号总长最多 96 |
+| customAmount | 配置 customItem 才可填写，默认 1，整数 1 到 64 |
+
+子模板重写 integrations 或 rewards 时分别整段替换。SDK 校验格式与表引用，服务是否可用由服务器检查。模板所需的区域、属性、经济或自定义物品服务缺失时，服务器拒绝生成该模板。示例中的服务与物品 ID 请替换为当前服务器实际提供的 ID。

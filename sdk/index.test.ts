@@ -924,3 +924,48 @@ test("patrol fixture starts two timed tracks on engagement without overwriting",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("integrations preserve service IDs and support template overrides", () => {
+  const yaml = mobsYaml({ mobs: {
+    guard: { entity: "HUSK", integrations: { region: "worldguard", attributes: "rpg:stats.v2" } },
+    child: { extends: "guard", integrations: { region: "demo:area" } },
+    solo: { extends: "child", integrations: {} },
+  } });
+  assert.match(yaml, /"region": "worldguard"/);
+  assert.match(yaml, /"region": "demo:area"/);
+  assert.equal(yaml.match(/"attributes": "rpg:stats.v2"/g)?.length, 1);
+  assert.match(yaml, /"integrations": \{\}/);
+  for (const integrations of [[], false, null, "worldguard"]) rejectMob({ integrations }, "integrations");
+  for (const key of ["region", "attributes"]) {
+    for (const value of ["", "bad/id", "Bad", "a".repeat(97), "scope:", "a:b:c", 2])
+      rejectMob({ integrations: { [key]: value } }, "integrations." + key);
+  }
+  rejectMob({ integrations: { extra: "ok" } }, "integrations.extra");
+});
+
+test("personal rewards accept positive money and bounded namespaced item counts", () => {
+  const lootTables = { box: [{ id: "first", material: "EMERALD" }] };
+  const yaml = mobsYaml({ lootTables, mobs: {
+    base: { entity: "HUSK", rewards: { table: "box", money: 0.05, customItem: "custom:token" } },
+    rich: { extends: "base", rewards: { table: "box", money: 1e9, customItem: "rpg:coin.v2", customAmount: 64 } },
+    single: { extends: "base", rewards: { table: "box", customItem: `a:${"b".repeat(94)}`, customAmount: 1 } },
+  } });
+  assert.match(yaml, /"money": 0.05/);
+  assert.match(yaml, /"money": 1000000000/);
+  assert.match(yaml, /"customItem": "custom:token"/);
+  assert.equal(yaml.match(/"customAmount":/g)?.length, 2);
+  const validate = (rewards: unknown) => mobsYaml({ lootTables, mobs: {
+    base: { entity: "HUSK", rewards: { table: "box", customItem: "custom:token" } },
+    child: { extends: "base", rewards },
+  } } as Catalog);
+  assert.throws(() => validate({ money: 1 }), /mobs.child.rewards.table:/);
+  assert.throws(() => validate({ table: "invalid", customItem: "a:b" }), /mobs.child.rewards.table:/);
+  assert.throws(() => validate({ table: "box", customAmount: 1 }), /mobs.child.rewards.customAmount:/);
+  for (const [field, values] of Object.entries({
+    money: [0, -1, NaN, 1000000001, Infinity, "1", null],
+    customItem: ["token", "item:", ":token", "Bad:item", "a:B", "a:b:c", "a:" + "b".repeat(95), false],
+    customAmount: [0, 65, 1.1, Infinity, "5"],
+  })) for (const value of values)
+    assert.throws(() => validate({ table: "box", customItem: "custom:token", [field]: value }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("mobs.child.rewards." + field + ":"));
+});

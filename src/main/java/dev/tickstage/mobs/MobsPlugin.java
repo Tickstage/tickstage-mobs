@@ -37,7 +37,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private MobCatalog catalog;
     private SpawnStore store;
     private PityStore pity;
-    private long awarded;
+    private final Extensions hooks = new Extensions();
+    private long awarded, deposits, customItems, rewardFailures;
     private long replacements;
     private SkillBridge skills;
     private Captures captures;
@@ -86,7 +87,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (apply) {
             catalog = next;
             spawns.reload(next.spawns());
-            if (!unavailable.isEmpty()) getLogger().warning("Skill unavailable for " + unavailable);
+            if (!unavailable.isEmpty()) getLogger().warning("Dependencies unavailable for " + unavailable);
         }
         return "templates=" + next.mobs().size() + " spawns=" + next.spawns().size() + " natural=" + next.natural().size() + " unavailable=" + unavailable;
     }
@@ -99,7 +100,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                     return rule.id() + " (requires tracked casts)";
             }
         }
-        return null;
+        return hooks.missing(spec);
     }
 
     @Override public Set<String> templates() { return catalog.mobs().keySet(); }
@@ -152,14 +153,14 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (spec == null) throw new IllegalArgumentException("Unknown template " + template);
         if (actors.size() >= LIMIT) throw new IllegalArgumentException("Instance limit reached");
         String error = missing(spec);
-        if (error != null) throw new IllegalArgumentException("Unavailable skill or level: " + error);
+        if (error != null) throw new IllegalArgumentException("Unavailable dependency or skill level: " + error);
         at.checkFinite();
         if (!at.isWorldLoaded() || !at.isChunkLoaded() || !at.getWorld().getWorldBorder().isInside(at)
                 || at.getY() < at.getWorld().getMinHeight() || at.getY() >= at.getWorld().getMaxHeight())
             throw new IllegalArgumentException("Expected a loaded position inside the world");
         Class<? extends Mob> type = Objects.requireNonNull(spec.entity().getEntityClass()).asSubclass(Mob.class);
         Growth.Roll roll = spec.growth().roll(spec.health(), spec.damage(), ThreadLocalRandom.current());
-        var traits = new Traits(roll.level(), roll.elite(), roll.health(), roll.damage());
+        var traits = hooks.prepare(spec, template, at, new Traits(roll.level(), roll.elite(), roll.health(), roll.damage()));
         Mob mob = at.getWorld().spawn(at, type, entity -> {
             if (!spec.movement().mode().equals("ground")) entity.setGravity(false);
             entity.setPersistent(false);
@@ -285,7 +286,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 var oldState = actor.brain.state();
                 var oldTarget = actor.brain.target();
                 int oldPhase = actor.phaseIndex();
-                if (!actor.step(tick)) {
+                if (!actor.step(tick, hooks)) {
                     remove(actor.id());
                     return;
                 }
@@ -379,7 +380,9 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 + " waiting=" + waiting + " delayed=" + delayed + " maxDelayTicks=" + maxDelay
                 + " countStops=" + countStops + " timeStops=" + timeStops
                 + " attacks=" + attempts + " casts=" + casts + " releases=" + releases
-                + " models=" + actors.values().stream().filter(a -> a.appearance.attached()).count() + " awards=" + awarded + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
+                + " models=" + actors.values().stream().filter(a -> a.appearance.attached()).count() + " awards=" + awarded + " deposits=" + deposits
+                + " customItems=" + customItems + " rewardFailures=" + rewardFailures + " hook=" + hooks.bridge.diagnostic()
+                + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {
@@ -495,13 +498,36 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             for (Reward reward : rewards.entries()) {
                 if (!pity.roll(entry.getKey(), rewards.table(), reward.id(), reward.chance(),
                         reward.pity(), ThreadLocalRandom.current())) continue;
-                ItemStack stack = new ItemStack(reward.material(), reward.amount());
-                for (ItemStack extra : player.getInventory().addItem(stack).values()) {
-                    player.getWorld().dropItem(player.getLocation(), extra, item -> item.setOwner(player.getUniqueId()));
-                }
+                give(player, new ItemStack(reward.material(), reward.amount()));
                 awarded++;
             }
+            if (!rewards.customItem().isEmpty()) {
+                ItemStack item = hooks.item(rewards.customItem());
+                if (item == null) rewardFailure(player, rewards.customItem());
+                else {
+                    for (int left = rewards.customAmount(); left > 0;) {
+                        int count = Math.min(left, Math.max(1, item.getMaxStackSize()));
+                        give(player, item.asQuantity(count));
+                        left -= count;
+                    }
+                    customItems++;
+                }
+            }
+            if (rewards.money() > 0) {
+                if (hooks.bridge.deposit(player, rewards.money())) deposits++;
+                else rewardFailure(player, hooks.bridge.diagnostic());
+            }
         }
+    }
+
+    private static void give(Player player, ItemStack stack) {
+        for (ItemStack extra : player.getInventory().addItem(stack).values())
+            player.getWorld().dropItem(player.getLocation(), extra, item -> item.setOwner(player.getUniqueId()));
+    }
+
+    private void rewardFailure(Player player, String reason) {
+        rewardFailures++;
+        getLogger().warning("Reward failed for " + player.getUniqueId() + " (" + reason + "), no automatic retry");
     }
 
     @EventHandler public void unload(EntitiesUnloadEvent event) {

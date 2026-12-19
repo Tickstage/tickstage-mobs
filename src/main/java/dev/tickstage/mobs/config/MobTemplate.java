@@ -11,7 +11,20 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
                           List<Phase> phases, List<Drop> drops, String faction,
                           double keepDistance, boolean bossBar, int assistRadius, Movement movement,
                           BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
-                          ModelSpec model, List<EventRule> rules, BossSpec boss, CadenceSpec cadence) {
+                          ModelSpec model, List<EventRule> rules, BossSpec boss, CadenceSpec cadence,
+                          Integrations integrations) {
+    public MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                       double damage, double reach, int attackTicks, double sight, double leash,
+                       int loseSightTicks, double threatDecay, double switchRatio,
+                       List<Phase> phases, List<Drop> drops, String faction,
+                       double keepDistance, boolean bossBar, int assistRadius, Movement movement,
+                       BehaviorTree behavior, Growth growth, Squad squad, PersonalRewards rewards,
+                       ModelSpec model, List<EventRule> rules, BossSpec boss, CadenceSpec cadence) {
+        this(id, name, entity, health, speed, damage, reach, attackTicks, sight, leash, loseSightTicks,
+                threatDecay, switchRatio, phases, drops, faction, keepDistance, bossBar, assistRadius,
+                movement, behavior, growth, squad, rewards, model, rules, boss, cadence, Integrations.DEFAULT);
+    }
+
     public MobTemplate(String id, String name, EntityType entity, double health, double speed,
                        double damage, double reach, int attackTicks, double sight, double leash,
                        int loseSightTicks, double threatDecay, double switchRatio,
@@ -123,5 +136,6 @@ public record MobTemplate(String id, String name, EntityType entity, double heal
         drops = List.copyOf(drops);
         rules = List.copyOf(rules);
         if (cadence == null) cadence = CadenceSpec.defaults(leash);
+        if (integrations == null) integrations = Integrations.DEFAULT;
     }
 }

@@ -149,11 +149,17 @@ record CatalogReader(String path, Map<?, ?> values) {
     private PersonalRewards rewards(Map<String, List<Reward>> tables) {
         if (!values.containsKey("rewards")) return null;
         var row = child("rewards");
-        row.keys("table", "minShare", "radius");
+        row.keys("table", "minShare", "radius", "money", "customItem", "customAmount");
         String table = row.text("table", null);
         var entries = tables.get(table);
         if (entries == null) throw row.bad("table", "unknown loot table " + table);
-        return new PersonalRewards(table, row.number("minShare", 0, 0, 1), row.number("radius", 48, 1, 256), entries);
+        double money = row.number("money", 0, 0, 1_000_000_000);
+        if (row.values.containsKey("money") && money == 0) throw row.bad("money", "must be positive");
+        String item = row.optionalId("customItem");
+        if (!item.isEmpty() && !item.contains(":")) throw row.bad("customItem", "expected namespace:item");
+        if (item.isEmpty() && row.values.containsKey("customAmount")) throw row.bad("customAmount", "requires customItem");
+        return new PersonalRewards(table, row.number("minShare", 0, 0, 1), row.number("radius", 48, 1, 256),
+                entries, money, item, row.integer("customAmount", 1, 1, 64));
     }
 
     private Drop drop() {
@@ -167,7 +173,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
                 "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad",
-                "rewards", "model", "rules", "boss", "cadence");
+                "rewards", "model", "rules", "boss", "cadence", "integrations");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -204,7 +210,18 @@ record CatalogReader(String path, Map<?, ?> values) {
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(type, sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash));
+                growth(), squad(), rewards(lootTables), model(), rules(), boss(), cadence(sight, leash), integrations());
+    }
+
+    private Integrations integrations() {
+        if (!values.containsKey("integrations")) return Integrations.DEFAULT;
+        var row = child("integrations");
+        row.keys("region", "attributes");
+        return new Integrations(row.optionalId("region"), row.optionalId("attributes"));
+    }
+
+    private String optionalId(String key) {
+        return values.containsKey(key) ? id(key, text(key, null)) : "";
     }
 
     private CadenceSpec cadence(double sight, double leash) {

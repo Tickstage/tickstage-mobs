@@ -203,7 +203,7 @@ final class Actor {
     }
 
     // False requests safe retirement, never a forced chunk load or an unverified teleport.
-    boolean step(long tick) {
+    boolean step(long tick, Extensions hooks) {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
@@ -222,7 +222,7 @@ final class Actor {
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
             for (Player p : at.getNearbyPlayers(spec.leash())) {
-                if (!eligible(p)) continue;
+                if (!eligible(p) || !hooks.combatAllowed(spec, p)) continue;
                 double distance = at.distance(p.getLocation());
                 if (distance > spec.leash()) continue;
                 observed.add(new Brain.Seen(p.getUniqueId(), distance, mob.hasLineOfSight(p)));
@@ -315,7 +315,7 @@ final class Actor {
             stop();
             lastSeen = null;
         }
-        if (!eligible(target) || target.getWorld() != mob.getWorld()) {
+        if (!eligible(target) || target.getWorld() != mob.getWorld() || !hooks.combatAllowed(spec, target)) {
             stop();
             return true;
         }

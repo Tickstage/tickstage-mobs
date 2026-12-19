@@ -35,13 +35,14 @@ record CatalogReader(String path, Map<?, ?> values) {
             yaml.options().pathSeparator('/').parseComments(false);
             yaml.loadFromString(source);
             var root = new CatalogReader("root", yaml.getValues(false));
-            root.keys("mobs", "spawns", "natural");
+            root.keys("mobs", "spawns", "natural", "lootTables");
+            var lootTables = root.lootTables();
             var mobs = new LinkedHashMap<String, MobTemplate>();
             var templates = root.child("mobs");
             if (templates.values.isEmpty()) throw root.bad("mobs", "expected at least one template");
             for (Object key : templates.values.keySet()) {
                 String id = key.toString();
-                mobs.put(templates.id(id, id), templates.resolve(id).mob(id));
+                mobs.put(templates.id(id, id), templates.resolve(id).mob(id, lootTables));
             }
             var spawns = new LinkedHashMap<String, SpawnPoint>();
             if (root.values.containsKey("spawns")) {
@@ -65,7 +66,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                     natural.put(id, rule);
                 }
             }
-            return new MobCatalog(mobs, spawns, natural);
+            return new MobCatalog(mobs, spawns, natural, lootTables);
         } catch (IllegalArgumentException | YAMLException e) {
             throw new InvalidConfigurationException(e.getMessage(), e);
         }
@@ -113,10 +114,50 @@ record CatalogReader(String path, Map<?, ?> values) {
         return new CatalogReader(path + "." + id, merged);
     }
 
-    private MobTemplate mob(String id) {
+    private Map<String, List<Reward>> lootTables() {
+        if (!values.containsKey("lootTables")) return Map.of();
+        var section = child("lootTables");
+        var tables = new LinkedHashMap<String, List<Reward>>();
+        for (Object key : section.values.keySet()) {
+            String table = section.id(key.toString(), key.toString());
+            var entries = section.rows(table);
+            if (entries.isEmpty() || entries.size() > 64) throw section.bad(table, "expected 1 to 64 rewards");
+            var rewards = new ArrayList<Reward>();
+            var ids = new HashSet<String>();
+            for (var row : entries) {
+                row.keys("id", "material", "amount", "chance", "pity");
+                String id = row.id("id", row.text("id", null));
+                if (!ids.add(id)) throw row.bad("id", "duplicate reward " + id);
+                var drop = row.drop();
+                rewards.add(new Reward(id, drop.material(), drop.amount(), drop.chance(),
+                        row.integer("pity", 0, 0, 10000)));
+            }
+            tables.put(table, List.copyOf(rewards));
+        }
+        return tables;
+    }
+
+    private PersonalRewards rewards(Map<String, List<Reward>> tables) {
+        if (!values.containsKey("rewards")) return null;
+        var row = child("rewards");
+        row.keys("table", "minShare", "radius");
+        String table = row.text("table", null);
+        var entries = tables.get(table);
+        if (entries == null) throw row.bad("table", "unknown loot table " + table);
+        return new PersonalRewards(table, row.number("minShare", 0, 0, 1), row.number("radius", 48, 1, 256), entries);
+    }
+
+    private Drop drop() {
+        Material item = enumeration("material", Material.class);
+        if (item.name().startsWith("LEGACY_") || item == Material.AIR || item == Material.CAVE_AIR || item == Material.VOID_AIR)
+            throw bad("material", "expected an item");
+        return new Drop(item, integer("amount", 1, 1, 64), number("chance", 1, 0, 1));
+    }
+
+    private MobTemplate mob(String id, Map<String, List<Reward>> lootTables) {
         keys("name", "entity", "health", "speed", "damage", "reach", "attackTicks", "sight", "leash",
                 "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops",
-                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad");
+                "faction", "keepDistance", "bossBar", "assistRadius", "weights", "movement", "behavior", "growth", "squad", "rewards");
         EntityType type = enumeration("entity", EntityType.class);
         if (!SUPPORTED.contains(type)) throw bad("entity", "expected one of " + SUPPORTED);
         double reach = number("reach", 2.5, 0.1, 16);
@@ -141,10 +182,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         var drops = new ArrayList<Drop>();
         for (var row : rows("drops")) {
             row.keys("material", "amount", "chance");
-            Material item = row.enumeration("material", Material.class);
-            if (item.name().startsWith("LEGACY_") || item == Material.AIR || item == Material.CAVE_AIR || item == Material.VOID_AIR)
-                throw row.bad("material", "expected an item");
-            drops.add(new Drop(item, row.integer("amount", 1, 1, 64), row.number("chance", 1, 0, 1)));
+            drops.add(row.drop());
         }
         double keepDistance = number("keepDistance", 0, 0, sight);
         return new MobTemplate(id, text("name", id), type, number("health", 20, 0.1, 1024),
@@ -155,7 +193,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                 id("faction", text("faction", "neutral")), keepDistance,
                 flag("bossBar"), integer("assistRadius", 0, 0, 128), movement(sight, keepDistance),
                 values.containsKey("behavior") ? new TreeReader().node(child("behavior"), 1, false) : null,
-                growth(), squad());
+                growth(), squad(), rewards(lootTables));
     }
 
     private Squad squad() {

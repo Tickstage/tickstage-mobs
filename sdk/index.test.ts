@@ -472,3 +472,75 @@ test("natural rule diagnostics cover invalid maps, IDs, missing fields, referenc
     assert.throws(() => validate({ test: { ...rule, [field]: value } }), (error: unknown) =>
       error instanceof TypeError && error.message.startsWith("natural.test." + field + ":"));
 });
+
+test("loot tables coexist with ordinary drops and inherited rewards", () => {
+  const entries = Array.from({ length: 64 }, (_, i) => ({ id: "i" + i, material: "STONE", amount: 64, pity: 10000 }));
+  const yaml = mobsYaml({ mobs: {
+    basic: { entity: "HUSK", drops: [{ material: "DIRT" }], rewards: { table: "demo:prize", minShare: 0, radius: 1 } },
+    child: { extends: "basic" },
+    elite: { extends: "child", rewards: { table: "elite", minShare: 1, radius: 256 } },
+  }, lootTables: {
+    "demo:prize": entries,
+    elite: [{ id: "i0", material: "IRON_INGOT", amount: 1, chance: 0, pity: 0 }],
+  } });
+  assert.equal(yaml.match(/"rewards":/g)?.length, 2);
+  assert.equal(yaml.match(/"pity": 10000/g)?.length, 64);
+  assert.match(yaml, /"material": "DIRT"/);
+  assert.match(yaml, /"pity": 0/);
+  assert.throws(() => defineMobs({ mobs: { basic: { entity: "HUSK" } },
+    lootTables: { full: [...entries, { id: "extra", material: "STONE" }] } }), /lootTables.full:/);
+  rejectMob({ drops: [{ material: "DIRT", pity: 1 }] }, "drops[0].pity");
+});
+
+test("loot entries require unique IDs and validate material, amount, chance and pity", () => {
+  const mobs = { base: { entity: "HUSK" } } as const;
+  const entry = { id: "first", material: "STONE" };
+  const validate = (lootTables: unknown) => defineMobs({ mobs, lootTables } as Catalog);
+  assert.throws(() => validate([]), /lootTables:/);
+  assert.throws(() => validate({ "bad/id": [entry] }), /lootTables.bad\/id:/);
+  assert.throws(() => validate({ box: {} }), /lootTables.box:/);
+  assert.throws(() => validate({ box: [] }), /lootTables.box:/);
+  assert.throws(() => validate({ box: [{ material: "STONE" }] }), /lootTables.box\[0\].id:/);
+  assert.throws(() => validate({ box: [entry, entry] }), /lootTables.box\[1\].id:/);
+  for (const [field, values] of Object.entries({
+    id: ["Bad", "a/b", 3], material: ["AIR", "LEGACY_STONE", "stone"], amount: [0, 1.5, 65],
+    chance: [-0.01, 1.1, NaN], pity: [-1, 10001, 1.5, Infinity, "1"], extra: [0],
+  })) for (const value of values)
+    assert.throws(() => validate({ box: [{ ...entry, [field]: value }] }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("lootTables.box[0]." + field + ":"));
+});
+
+test("reward table references and eligibility are checked after inheritance", () => {
+  rejectMob({ rewards: { table: "missing" } }, "rewards.table");
+  const validate = (rewards: unknown) => defineMobs({ mobs: {
+    base: { entity: "HUSK", rewards: { table: "box" } },
+    child: { extends: "base", rewards },
+  }, lootTables: { box: [{ id: "drop", material: "STONE" }] } } as Catalog);
+  assert.throws(() => validate([]), /mobs.child.rewards:/);
+  assert.throws(() => validate({ minShare: 0.1 }), /mobs.child.rewards.table:/);
+  for (const [field, values] of Object.entries({
+    table: ["unknown", "constructor", "bad/id"], minShare: [-0.01, 1.01, false],
+    radius: [0, 256.1, Infinity, null], chance: [1],
+  })) for (const value of values)
+    assert.throws(() => validate({ table: "box", [field]: value }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("mobs.child.rewards." + field + ":"));
+});
+
+test("reward fixture separates guaranteed and pity-only loot and refuses overwrites", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mobs-rewards-"));
+  const run = () => execFileSync(process.execPath, [fileURLToPath(new URL("rewards.ts", import.meta.url)), dir],
+    { stdio: "pipe" });
+  try {
+    run();
+    const path = join(dir, "mobs.yml");
+    const yaml = readFileSync(path, "utf8");
+    assert.match(yaml, /"prize":\s+"entity": "HUSK"\s+"health": 20\s+"behavior":\s+"action": "wait"/);
+    assert.match(yaml, /"table": "patrol"\s+"minShare": 0.2/);
+    assert.match(yaml, /"material": "EMERALD"\s+"amount": 1\s+"chance": 1/);
+    assert.match(yaml, /"material": "DIAMOND"\s+"amount": 1\s+"chance": 0\s+"pity": 2/);
+    assert.throws(run, /EEXIST/);
+    assert.equal(readFileSync(path, "utf8"), yaml);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

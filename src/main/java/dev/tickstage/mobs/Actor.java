@@ -20,6 +20,7 @@ final class Actor {
     final String spawner;
     final Brain brain;
     final Reaction reaction;
+    final dev.tickstage.mobs.reward.Contribution contribution = new dev.tickstage.mobs.reward.Contribution();
     final Location home;
     private final SkillBridge skills;
     private final SquadBoard board;
@@ -74,7 +75,7 @@ final class Actor {
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
-                + " pool=" + planner.trace();
+                + " pool=" + planner.trace() + " shares=" + contribution.shares();
     }
 
     static boolean eligible(Player p) {
@@ -83,6 +84,7 @@ final class Actor {
     }
 
     void reset() {
+        contribution.clear();
         brain.reset();
         last = null;
         stop();
@@ -211,6 +213,7 @@ final class Actor {
                 reaction.signal("engage");
             }
             if (before == Brain.State.COMBAT) {
+                contribution.clear();
                 memory.endCombat();
                 reaction.reset();
                 skills.clearOwned(id());

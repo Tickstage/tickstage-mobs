@@ -218,3 +218,33 @@ const catalog = defineMobs({
 - `spawns.*.waveSize` 默认为 1，是 1 到该点 `limit` 的整数。该点存活上限 `limit` 默认 1，配置多只一波时需同时提高上限。实际生成数还受剩余名额和有效位置限制。
 - `natural` 的每个键使用模板 ID 的命名规则。每条规则必须提供非空世界名、来源实体 `source` 和模板引用 `mob`。来源可选 ZOMBIE、HUSK、VINDICATOR、SKELETON 或 WITHER_SKELETON。世界名区分大小写，重复的世界和来源组合会被拒绝。
 - `natural.*.chance` 为 0 到 1 的概率，默认 1。每条规则的 `limit` 为 1 到 128 的整数，默认 16。自然生成和固定点可以引用同一个已定义的模板。
+
+## 个人奖励和保底
+
+在顶层 `lootTables` 定义奖励表，由模板的 `rewards.table` 引用。个人奖励可以与原有 `drops` 共存。继承时只要子模板重写了 rewards，就要重新填写 table。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: {
+    prize: {
+      entity: "HUSK", health: 20, behavior: { action: "wait" },
+      rewards: { table: "patrol", minShare: 0.2 },
+    },
+  },
+  lootTables: {
+    patrol: [
+      { id: "emerald", material: "EMERALD", amount: 1, chance: 1 },
+      { id: "diamond", material: "DIAMOND", amount: 1, chance: 0, pity: 2 },
+    ],
+  },
+});
+```
+
+每张表包含 1 到 64 条奖励，表名和条目 ID 遵循模板 ID 的规则。每条奖励必须提供表内唯一的 `id` 和物品 `material`。数量 `amount` 默认为 1，接受 1 到 64 的整数，还要符合物品的堆叠限制。概率 `chance` 默认为 1，范围 0 到 1。
+
+- `minShare` 是最低贡献比例，范围 0 到 1，默认 0。达到阈值的参与者还需在结算半径 `radius` 内，默认 48 格，范围 1 到 256 格。
+- `pity` 是 0 到 10000 的整数，默认 0，关闭保底。设为 2 时，若第一次符合资格但未获得该条奖励，下一次符合资格时必得。计数按玩家、表名和条目 ID 区分，获得后重置。
+
+运行 `node sdk/rewards.ts ./rewards-output` 生成示例。测试服上选取没有该表历史计数的两名玩家，让两人各贡献一半伤害并保持在范围内。连续击杀两只 prize 时，每人每次应得到 1 个绿宝石，第二次还会得到 1 个钻石。另测贡献低于 20% 的玩家，应当跳过其个人奖励。

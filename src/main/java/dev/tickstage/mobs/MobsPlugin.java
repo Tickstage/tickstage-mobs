@@ -2,6 +2,7 @@ package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.ai.Summons;
+import dev.tickstage.mobs.reward.PityStore;
 import dev.tickstage.mobs.ai.SquadBoard;
 import static dev.tickstage.mobs.MobLifecycleEvent.Kind.*;
 import dev.tickstage.mobs.skill.SkillBridge;
@@ -30,6 +31,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final SpawnScheduler spawns = new SpawnScheduler();
     private MobCatalog catalog;
     private SpawnStore store;
+    private PityStore pity;
+    private long awarded;
     private long replacements;
     private SkillBridge skills;
     private long tick, decisions, peakMicros;
@@ -42,9 +45,12 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             load(true);
             var saved = new SpawnStore(getDataFolder().toPath().resolve("spawn-state.tsv"));
             saved.load(spawns, tick);
+            var counters = new PityStore(getDataFolder().toPath().resolve("reward-state.tsv"));
+            counters.load();
             store = saved;
+            pity = counters;
         } catch (Exception e) {
-            getLogger().log(Level.SEVERE, "Cannot load templates or spawn state", e);
+            getLogger().log(Level.SEVERE, "Cannot load templates or persistent state", e);
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -258,6 +264,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
     }
 
+    @Override public Map<UUID, Double> contributionShares(UUID id) {
+        Actor actor = actors.get(id);
+        return actor == null ? Map.of() : actor.contribution.shares();
+    }
+
     @Override public Optional<Traits> traits(UUID id) {
         return Optional.ofNullable(actors.get(id)).map(actor -> actor.traits);
     }
@@ -272,7 +283,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Arrays.sort(sample);
         long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
         return "p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
-                + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
+                + " awards=" + awarded + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {
@@ -317,22 +328,50 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void hit(EntityDamageByEntityEvent event) {
-        if (event.getDamageSource().getCausingEntity() instanceof Player player
-                && actors.containsKey(event.getEntity().getUniqueId()) && event.getFinalDamage() > 0)
-            addThreat(event.getEntity().getUniqueId(), player.getUniqueId(), event.getFinalDamage());
+        Actor actor = actors.get(event.getEntity().getUniqueId());
+        if (actor == null || !(event.getDamageSource().getCausingEntity() instanceof Player player)
+                || !Actor.eligible(player) || !Double.isFinite(event.getFinalDamage())) return;
+        double damage = Math.min(actor.mob.getHealth(), event.getFinalDamage());
+        if (damage <= 0 || actor.brain.state() == dev.tickstage.mobs.ai.Brain.State.RETURNING) return;
+        actor.contribution.add(player.getUniqueId(), damage);
+        addThreat(actor.id(), player.getUniqueId(), damage);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void death(EntityDeathEvent event) {
-        Actor actor = actors.remove(event.getEntity().getUniqueId());
+    public void drops(EntityDeathEvent event) {
+        Actor actor = actors.get(event.getEntity().getUniqueId());
         if (actor == null) return;
-        actor.brain.die();
-        detached(actor, DEATH);
         event.getDrops().clear();
         event.setDroppedExp(0);
         for (Drop drop : actor.spec.drops()) {
             if (ThreadLocalRandom.current().nextDouble() < drop.chance())
                 event.getDrops().add(new ItemStack(drop.material(), drop.amount()));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void death(EntityDeathEvent event) {
+        Actor actor = actors.remove(event.getEntity().getUniqueId());
+        if (actor == null) return;
+        actor.brain.die();
+        detached(actor, DEATH);
+        PersonalRewards rewards = actor.spec.rewards();
+        if (rewards == null) return;
+        Location at = actor.mob.getLocation();
+        for (var entry : actor.contribution.shares().entrySet()) {
+            if (entry.getValue() < rewards.minShare()) continue;
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (!Actor.eligible(player) || player.getWorld() != at.getWorld()
+                    || player.getLocation().distanceSquared(at) > rewards.radius() * rewards.radius()) continue;
+            for (Reward reward : rewards.entries()) {
+                if (!pity.roll(entry.getKey(), rewards.table(), reward.id(), reward.chance(),
+                        reward.pity(), ThreadLocalRandom.current())) continue;
+                ItemStack stack = new ItemStack(reward.material(), reward.amount());
+                for (ItemStack extra : player.getInventory().addItem(stack).values()) {
+                    player.getWorld().dropItem(player.getLocation(), extra, item -> item.setOwner(player.getUniqueId()));
+                }
+                awarded++;
+            }
         }
     }
 
@@ -347,6 +386,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     @Override public void onDisable() {
+        if (pity != null) {
+            try { pity.save(); }
+            catch (IOException error) { getLogger().log(Level.SEVERE, "Cannot save reward counters", error); }
+        }
         if (store != null) {
             try { store.save(spawns, tick); }
             catch (IOException error) { getLogger().log(Level.SEVERE, "Cannot save spawn countdowns", error); }

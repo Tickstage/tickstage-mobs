@@ -50,6 +50,17 @@ export interface Drop {
   chance?: number;
 }
 
+export interface LootEntry extends Drop {
+  id: string;
+  pity?: number;
+}
+
+export interface Rewards {
+  table: string;
+  minShare?: number;
+  radius?: number;
+}
+
 export interface Movement {
   strafeRadius?: number;
   switchTicks?: number;
@@ -104,6 +115,7 @@ interface MobFields {
   weights?: Weights;
   phases?: readonly Phase[];
   drops?: readonly Drop[];
+  rewards?: Rewards;
 }
 
 export interface SpawnPoint {
@@ -131,6 +143,7 @@ export interface Catalog {
   mobs: Readonly<Record<string, Mob>>;
   spawns?: Readonly<Record<string, SpawnPoint>>;
   natural?: Readonly<Record<string, NaturalRule>>;
+  lootTables?: Readonly<Record<string, readonly LootEntry[]>>;
 }
 
 /** All diagnostics use source keys and zero-based list positions. */
@@ -285,9 +298,38 @@ function validateSquad(squad: Squad | undefined, path: string) {
   range(squad.ttlTicks, path + ".ttlTicks", 5, 200, true);
 }
 
-function validateMob(mob: Mob, path: string) {
+function validateDrop(drop: Drop, path: string) {
+  text(drop.material, path + ".material");
+  check(/^[A-Z][A-Z0-9_]*$/.test(drop.material) && !/^(LEGACY_|(?:AIR|CAVE_AIR|VOID_AIR)$)/.test(drop.material),
+    path + ".material", "expected Paper Material name");
+  range(drop.amount, path + ".amount", 1, 64, true);
+  range(drop.chance, path + ".chance", 0, 1);
+}
+
+function validateLootTables(tables: Catalog["lootTables"]) {
+  if (tables === undefined) return;
+  mapping(tables, "lootTables");
+  for (const [name, items] of Object.entries(tables)) {
+    const path = "lootTables." + name;
+    id(name, path);
+    const entries = list(items, path);
+    check(entries.length > 0 && entries.length <= 64, path, "expected 1 to 64 loot entries");
+    const seen = new Set<string>();
+    for (const [i, item] of entries.entries()) {
+      const p = path + "[" + i + "]";
+      mapping(item, p, ["id", "material", "amount", "chance", "pity"]);
+      id(item.id, p + ".id");
+      check(!seen.has(item.id), p + ".id", "duplicate loot entry");
+      seen.add(item.id);
+      validateDrop(item, p);
+      range(item.pity, p + ".pity", 0, 10000, true);
+    }
+  }
+}
+
+function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   mapping(mob, path, ["extends", "growth", "name", "entity", "health", "speed", "damage", "reach", "attackTicks",
-    "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "faction",
+    "sight", "leash", "loseSightTicks", "threatDecay", "switchRatio", "phases", "drops", "rewards", "faction",
     "assistRadius", "keepDistance", "bossBar", "weights", "movement", "behavior", "squad"]);
   if (mob.behavior !== undefined) validateBehavior(mob.behavior, path + ".behavior");
   validateWeights(mob.weights, path + ".weights");
@@ -346,16 +388,20 @@ function validateMob(mob: Mob, path: string) {
   for (const [i, drop] of list(mob.drops, path + ".drops").entries()) {
     const p = path + ".drops[" + i + "]";
     mapping(drop, p, ["material", "amount", "chance"]);
-    text(drop.material, p + ".material");
-    check(/^[A-Z][A-Z0-9_]*$/.test(drop.material) && !/^(LEGACY_|(?:AIR|CAVE_AIR|VOID_AIR)$)/.test(drop.material),
-      p + ".material", "expected Paper Material name");
-    range(drop.amount, p + ".amount", 1, 64, true);
-    range(drop.chance, p + ".chance", 0, 1);
+    validateDrop(drop, p);
+  }
+  if (mob.rewards !== undefined) {
+    const p = path + ".rewards";
+    mapping(mob.rewards, p, ["table", "minShare", "radius"]);
+    id(mob.rewards.table, p + ".table");
+    check(tables !== undefined && Object.hasOwn(tables, mob.rewards.table), p + ".table", "unknown loot table");
+    range(mob.rewards.minShare, p + ".minShare", 0, 1);
+    range(mob.rewards.radius, p + ".radius", 1, 256);
   }
 }
 
 // Only validation sees merged templates. Preserve the original inheritance declarations in YAML.
-function validateTemplates(mobs: Catalog["mobs"]) {
+function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"]) {
   for (const [name, mob] of Object.entries(mobs)) {
     const path = "mobs." + name;
     id(name, path);
@@ -375,16 +421,17 @@ function validateTemplates(mobs: Catalog["mobs"]) {
       seen.add(parent);
       merged = { ...mobs[parent], ...merged };
     }
-    validateMob(merged, path);
+    validateMob(merged, path, tables);
   }
 }
 
 /** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
-  mapping(catalog, "root", ["mobs", "spawns", "natural"]);
+  mapping(catalog, "root", ["mobs", "spawns", "natural", "lootTables"]);
   mapping(catalog.mobs, "mobs");
   check(Object.keys(catalog.mobs).length > 0, "mobs", "expected at least one template");
-  validateTemplates(catalog.mobs);
+  validateLootTables(catalog.lootTables);
+  validateTemplates(catalog.mobs, catalog.lootTables);
   if (catalog.spawns !== undefined) mapping(catalog.spawns, "spawns");
   for (const [key, point] of Object.entries(catalog.spawns ?? {})) {
     const p = "spawns." + key;

@@ -1,0 +1,12 @@
+{
+  "name": "@tickstage/mobs",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": "./index.ts",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "example": "node example.ts"
+  }
+}

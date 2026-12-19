@@ -11,6 +11,7 @@ import java.util.*;
 
 final class Actor {
     final Mob mob;
+    final Memory memory = new Memory();
     final MobTemplate spec;
     final String spawner;
     final Brain brain;
@@ -54,12 +55,14 @@ final class Actor {
 
     void reset() {
         brain.reset();
+        last = null;
         stop();
         skills.clearOwned(id());
         restore();
     }
 
     private void restore() {
+        memory.endCombat();
         phases.reset();
         hide();
         ticket = null;
@@ -89,6 +92,7 @@ final class Actor {
         Location at = mob.getLocation();
         var before = brain.state();
         if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
+            memory.nextPhase();
             skills.cancel(id());
             ticket = null;
         }
@@ -104,6 +108,11 @@ final class Actor {
         var current = phases.current();
         boolean usesSkill = !current.skill().isEmpty();
         boolean ready = ticket == null && usesSkill && tick >= nextCast && skills.cooldownRemaining(id(), current.skill()) == 0;
+        if (usesSkill && !skills.hasSkill(current.skill())) {
+            stop();
+            castResult = "UNAVAILABLE";
+            ready = false;
+        }
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
             for (Player p : at.getNearbyPlayers(spec.leash())) {
@@ -121,6 +130,7 @@ final class Actor {
             nextPath = 0;
             if (state == Brain.State.COMBAT) encounter++;
             if (before == Brain.State.COMBAT) {
+                memory.endCombat();
                 skills.clearOwned(id());
                 ticket = null;
                 hide();
@@ -141,7 +151,7 @@ final class Actor {
             for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
             for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
         }
-        if (ticket != null) {
+        if (ticket != null || (usesSkill && !skills.hasSkill(current.skill()))) {
             stop();
             return true;
         }
@@ -170,6 +180,7 @@ final class Actor {
         if (last.action() == Brain.Action.MELEE && distance <= spec.reach() && tick >= nextAttack) {
             nextAttack = tick + spec.attackTicks();
             attacks++;
+            mob.swingMainHand();
             target.damage(spec.damage(), mob);
         } else if (last.action() == Brain.Action.CAST && distance <= current.skillRange() && ready) {
             nextCast = tick + 10;

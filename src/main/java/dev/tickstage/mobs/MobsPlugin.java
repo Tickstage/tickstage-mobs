@@ -1,6 +1,8 @@
 package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.config.*;
+import dev.tickstage.mobs.ai.Summons;
+import static dev.tickstage.mobs.MobLifecycleEvent.Kind.*;
 import dev.tickstage.mobs.skill.SkillBridge;
 import java.io.*;
 import java.util.*;
@@ -18,6 +20,9 @@ import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
+    private final Summons summons = new Summons();
+    private final Queue<MobLifecycleEvent> events = new ArrayDeque<>();
+    private final long[] recent = new long[400];
     private final Map<UUID,Actor> actors = new LinkedHashMap<>();
     private final Set<UUID> pendingCleanup = new LinkedHashSet<>();
     private final SpawnScheduler spawns = new SpawnScheduler();
@@ -71,6 +76,39 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @Override public Set<String> templates() { return catalog.mobs().keySet(); }
     @Override public UUID spawn(String template, Location location) { return create(template, location, null); }
 
+    @Override public UUID summon(UUID owner, String template, Location at) {
+        Actor parent = actors.get(owner);
+        if (parent == null || parent.mob.getWorld() != at.getWorld())
+            throw new IllegalArgumentException("Expected a live owner in the same world");
+        UUID child = create(template, at, null);
+        if (actors.get(owner) != parent || !summons.register(owner, child)) {
+            remove(child);
+            throw new IllegalArgumentException("Owner lost or summon limit reached");
+        }
+        return child;
+    }
+
+    @Override public List<UUID> children(UUID owner) { return summons.children(owner); }
+    @Override public Map<String, Double> variables(UUID id, Scope scope) {
+        Actor actor = actors.get(id);
+        return actor == null ? Map.of() : actor.memory.snapshot(scope);
+    }
+    @Override public boolean write(UUID id, Scope scope, String key, double value) {
+        Actor actor = actors.get(id);
+        return actor != null && actor.memory.write(scope, key, value);
+    }
+
+    private void notify(MobLifecycleEvent.Kind kind, Actor actor) {
+        events.add(new MobLifecycleEvent(kind, actor.snapshot()));
+    }
+
+    private void detached(Actor actor, MobLifecycleEvent.Kind reason) {
+        actor.hide();
+        pendingCleanup.add(actor.id());
+        notify(reason, actor);
+        for (UUID child : summons.remove(actor.id())) remove(child);
+    }
+
     private UUID create(String template, Location at, String point) {
         var spec = catalog.mobs().get(template);
         if (spec == null) throw new IllegalArgumentException("Unknown template " + template);
@@ -99,6 +137,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             var actor = new Actor(mob, spec, point, skills);
             actor.nextStep = tick + actors.size() % 5;
             actors.put(actor.id(), actor);
+            notify(SPAWN, actor);
             return actor.id();
         } catch (RuntimeException e) {
             mob.remove();
@@ -128,6 +167,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         tick++;
         long start = System.nanoTime();
         flushCleanup();
+        for (int n = events.size(); n > 0; n--) Bukkit.getPluginManager().callEvent(events.remove());
         if (!catalog.spawns().isEmpty() && actors.size() < LIMIT) {
             spawns.tick(tick, this::active,
                     point -> (int) actors.values().stream().filter(a -> point.id().equals(a.spawner)).count(),
@@ -138,13 +178,30 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             actor.nextStep = tick + 5;
             decisions++;
             try {
-                if (!actor.step(tick)) remove(actor.id());
+                var old = actor.snapshot();
+                if (!actor.step(tick)) {
+                    remove(actor.id());
+                    continue;
+                }
+                if (!actors.containsKey(actor.id())) continue;
+                var now = actor.snapshot();
+                if (!old.state().equals(now.state())) {
+                    if (now.state().equals("COMBAT")) notify(ENGAGE, actor);
+                    if (old.state().equals("COMBAT")) {
+                        notify(DISENGAGE, actor);
+                        for (UUID child : children(actor.id())) remove(child);
+                    }
+                }
+                if (!Objects.equals(old.target(), now.target())) notify(TARGET, actor);
+                if (!old.phase().equals(now.phase()) && now.state().equals("COMBAT")) notify(PHASE, actor);
             } catch (RuntimeException e) {
                 getLogger().log(Level.WARNING, "Retiring " + actor.id(), e);
                 remove(actor.id());
             }
         }
-        peakMicros = Math.max(peakMicros, (System.nanoTime() - start) / 1000);
+        long micros = (System.nanoTime() - start) / 1000;
+        recent[(int)((tick - 1) % recent.length)] = micros;
+        peakMicros = Math.max(peakMicros, micros);
     }
 
     private void flushCleanup() {
@@ -160,16 +217,18 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     Collection<Actor> live() { return List.copyOf(actors.values()); }
     String performance() {
-        return "active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
+        long[] sample = Arrays.copyOf(recent, (int) Math.min(tick, recent.length));
+        Arrays.sort(sample);
+        long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
+        return "p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
                 + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {
         Actor actor = actors.remove(id);
         if (actor == null) return false;
-        actor.hide();
         actor.brain.remove();
-        pendingCleanup.add(id);
+        detached(actor, REMOVE);
         actor.mob.remove();
         return true;
     }
@@ -178,6 +237,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Actor actor = actors.get(id);
         if (actor == null || !actor.home.isChunkLoaded() || !actor.mob.teleport(actor.home)) return false;
         actor.reset();
+        for (UUID child : children(id)) remove(child);
+        notify(RESET, actor);
         return true;
     }
 
@@ -208,9 +269,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     public void death(EntityDeathEvent event) {
         Actor actor = actors.remove(event.getEntity().getUniqueId());
         if (actor == null) return;
-        actor.hide();
         actor.brain.die();
-        pendingCleanup.add(actor.id());
+        detached(actor, DEATH);
         event.getDrops().clear();
         event.setDroppedExp(0);
         for (Drop drop : actor.spec.drops()) {
@@ -224,8 +284,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             UUID id = entity.getUniqueId();
             Actor actor = actors.remove(id);
             if (actor != null) {
-                actor.hide();
-                pendingCleanup.add(id);
+                detached(actor, UNLOAD);
             }
         }
     }

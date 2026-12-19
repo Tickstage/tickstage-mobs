@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 final class Commands implements TabExecutor {
     private static final List<String> READ = List.of("list", "inspect", "trace", "performance", "validate");
-    private static final List<String> WRITE = List.of("spawn", "remove", "reset", "reload");
+    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload");
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
@@ -26,6 +26,13 @@ final class Commands implements TabExecutor {
                 }
                 case "validate", "reload" -> sender.sendMessage(op + " OK " + plugin.load(op.equals("reload")));
                 case "performance" -> sender.sendMessage(plugin.performance());
+                case "summon" -> {
+                    if (args.length != 3) throw new IllegalArgumentException("/tmobs summon <owner> <template>");
+                    UUID owner = UUID.fromString(args[1]);
+                    var entity = Bukkit.getEntity(owner);
+                    if (entity == null) throw new IllegalArgumentException("Unknown owner");
+                    sender.sendMessage("summoned=" + plugin.summon(owner, args[2], entity.getLocation()));
+                }
                 case "spawn" -> {
                     Location at;
                     if (args.length == 2 && sender instanceof Player p) at = p.getLocation();

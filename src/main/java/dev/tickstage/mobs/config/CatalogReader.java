@@ -35,7 +35,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             yaml.options().pathSeparator('/').parseComments(false);
             yaml.loadFromString(source);
             var root = new CatalogReader("root", yaml.getValues(false));
-            root.keys("mobs", "spawns");
+            root.keys("mobs", "spawns", "natural");
             var mobs = new LinkedHashMap<String, MobTemplate>();
             var templates = root.child("mobs");
             if (templates.values.isEmpty()) throw root.bad("mobs", "expected at least one template");
@@ -51,7 +51,21 @@ record CatalogReader(String path, Map<?, ?> values) {
                     spawns.put(points.id(id, id), points.child(id).spawn(id, mobs));
                 }
             }
-            return new MobCatalog(mobs, spawns);
+            var natural = new LinkedHashMap<String, NaturalRule>();
+            if (root.values.containsKey("natural")) {
+                var rules = root.child("natural");
+                record Source(String world, EntityType type) {}
+                var sources = new LinkedHashMap<Source, String>();
+                for (Object key : rules.values.keySet()) {
+                    String id = rules.id(key.toString(), key.toString());
+                    var row = rules.child(id);
+                    var rule = row.naturalRule(id, mobs);
+                    String other = sources.putIfAbsent(new Source(rule.world(), rule.source()), id);
+                    if (other != null) throw row.bad("source", "same world and source as " + other);
+                    natural.put(id, rule);
+                }
+            }
+            return new MobCatalog(mobs, spawns, natural);
         } catch (IllegalArgumentException | YAMLException e) {
             throw new InvalidConfigurationException(e.getMessage(), e);
         }
@@ -303,13 +317,25 @@ record CatalogReader(String path, Map<?, ?> values) {
     }
 
     private SpawnPoint spawn(String id, Map<String, MobTemplate> mobs) {
-        keys("mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange");
+        keys("mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange", "radius", "waveSize");
         String mob = text("mob", null);
         if (!mobs.containsKey(mob)) throw bad("mob", "unknown template " + mob);
+        int limit = integer("limit", 1, 1, 128);
         return new SpawnPoint(id, mob, text("world", null),
                 number("x", null, -29999984, 29999984), number("y", null, -2048, 2048),
                 number("z", null, -29999984, 29999984), integer("respawnTicks", 200, 1, 1728000),
-                integer("limit", 1, 1, 128), number("activationRange", 32, 1, 128));
+                limit, number("activationRange", 32, 1, 128), number("radius", 0, 0, 64),
+                integer("waveSize", 1, 1, limit));
+    }
+
+    private NaturalRule naturalRule(String id, Map<String, MobTemplate> mobs) {
+        keys("world", "source", "mob", "chance", "limit");
+        String world = text("world", null);
+        EntityType source = enumeration("source", EntityType.class);
+        if (!SUPPORTED.contains(source)) throw bad("source", "expected one of " + SUPPORTED);
+        String mob = text("mob", null);
+        if (!mobs.containsKey(mob)) throw bad("mob", "unknown template " + mob);
+        return new NaturalRule(id, world, source, mob, number("chance", 1, 0, 1), integer("limit", 16, 1, 128));
     }
 
     private CatalogReader child(String key) {

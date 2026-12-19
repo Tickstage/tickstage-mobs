@@ -121,11 +121,11 @@ final class GroundNavigation {
         return floor.getType().isSolid() && !hazard(floor) && clear(feet) && clear(feet.getRelative(0,1,0));
     }
 
-    private static boolean clear(Block block) {
+    static boolean clear(Block block) {
         return block.isPassable() && !block.isLiquid() && !hazard(block);
     }
 
-    private static boolean hazard(Block block) {
+    static boolean hazard(Block block) {
         return switch (block.getType()) {
             case FIRE, SOUL_FIRE, CAMPFIRE, SOUL_CAMPFIRE, MAGMA_BLOCK, CACTUS, POWDER_SNOW,
                     SWEET_BERRY_BUSH, WITHER_ROSE, POINTED_DRIPSTONE -> true;

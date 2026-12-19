@@ -115,11 +115,22 @@ export interface SpawnPoint {
   respawnTicks?: number;
   limit?: number;
   activationRange?: number;
+  radius?: number;
+  waveSize?: number;
+}
+
+export interface NaturalRule {
+  world: string;
+  source: typeof entities[number];
+  mob: string;
+  chance?: number;
+  limit?: number;
 }
 
 export interface Catalog {
   mobs: Readonly<Record<string, Mob>>;
   spawns?: Readonly<Record<string, SpawnPoint>>;
+  natural?: Readonly<Record<string, NaturalRule>>;
 }
 
 /** All diagnostics use source keys and zero-based list positions. */
@@ -370,7 +381,7 @@ function validateTemplates(mobs: Catalog["mobs"]) {
 
 /** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
-  mapping(catalog, "root", ["mobs", "spawns"]);
+  mapping(catalog, "root", ["mobs", "spawns", "natural"]);
   mapping(catalog.mobs, "mobs");
   check(Object.keys(catalog.mobs).length > 0, "mobs", "expected at least one template");
   validateTemplates(catalog.mobs);
@@ -378,7 +389,7 @@ export function defineMobs<const T extends Catalog>(catalog: T): T {
   for (const [key, point] of Object.entries(catalog.spawns ?? {})) {
     const p = "spawns." + key;
     id(key, p);
-    mapping(point, p, ["mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange"]);
+    mapping(point, p, ["mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange", "radius", "waveSize"]);
     id(point.mob, p + ".mob");
     check(Object.hasOwn(catalog.mobs, point.mob), p + ".mob", "unknown template");
     text(point.world, p + ".world");
@@ -390,6 +401,24 @@ export function defineMobs<const T extends Catalog>(catalog: T): T {
     range(point.respawnTicks, p + ".respawnTicks", 1, 1728000, true);
     range(point.limit, p + ".limit", 1, 128, true);
     range(point.activationRange, p + ".activationRange", 1, 128);
+    range(point.radius, p + ".radius", 0, 64);
+    range(point.waveSize, p + ".waveSize", 1, point.limit ?? 1, true);
+  }
+  if (catalog.natural !== undefined) mapping(catalog.natural, "natural");
+  const matches = new Map<string, string>();
+  for (const [key, rule] of Object.entries(catalog.natural ?? {})) {
+    const p = "natural." + key;
+    id(key, p);
+    mapping(rule, p, ["world", "source", "mob", "chance", "limit"]);
+    text(rule.world, p + ".world");
+    check(entities.includes(rule.source), p + ".source", "unsupported source");
+    id(rule.mob, p + ".mob");
+    check(Object.hasOwn(catalog.mobs, rule.mob), p + ".mob", "unknown template");
+    range(rule.chance, p + ".chance", 0, 1);
+    range(rule.limit, p + ".limit", 1, 128, true);
+    const match = JSON.stringify([rule.world, rule.source]);
+    check(!matches.has(match), p + ".source", "duplicate world and source with natural." + matches.get(match));
+    matches.set(match, key);
   }
   return catalog;
 }

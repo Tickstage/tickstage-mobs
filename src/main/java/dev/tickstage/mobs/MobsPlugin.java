@@ -29,6 +29,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final Set<UUID> pendingCleanup = new LinkedHashSet<>();
     private final SpawnScheduler spawns = new SpawnScheduler();
     private MobCatalog catalog;
+    private SpawnStore store;
+    private long replacements;
     private SkillBridge skills;
     private long tick, decisions, peakMicros;
     private static final int LIMIT = 512;
@@ -38,8 +40,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         skills = new SkillBridge(getServer().getServicesManager());
         try {
             load(true);
+            var saved = new SpawnStore(getDataFolder().toPath().resolve("spawn-state.tsv"));
+            saved.load(spawns, tick);
+            store = saved;
         } catch (Exception e) {
-            getLogger().log(Level.SEVERE, "Invalid mobs.yml", e);
+            getLogger().log(Level.SEVERE, "Cannot load templates or spawn state", e);
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -66,7 +71,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             spawns.reload(next.spawns());
             if (!unavailable.isEmpty()) getLogger().warning("Skill unavailable for " + unavailable);
         }
-        return "templates=" + next.mobs().size() + " spawns=" + next.spawns().size() + " unavailable=" + unavailable;
+        return "templates=" + next.mobs().size() + " spawns=" + next.spawns().size() + " natural=" + next.natural().size() + " unavailable=" + unavailable;
     }
 
     private String missing(MobTemplate spec) {
@@ -166,10 +171,41 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private boolean trySpawn(SpawnPoint point) {
         try {
-            create(point.mob(), new Location(Bukkit.getWorld(point.world()), point.x(), point.y(), point.z()), point.id());
+            var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, ThreadLocalRandom.current());
+            if (at == null) return false;
+            create(point.mob(), at, point.id());
             return true;
         } catch (IllegalArgumentException ex) {
             return false;
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void natural(CreatureSpawnEvent event) {
+        if (event.getSpawnReason() != CreatureSpawnEvent.SpawnReason.NATURAL || catalog.natural().isEmpty()) return;
+        LivingEntity source = event.getEntity();
+        for (var rule : catalog.natural().values()) {
+            if (rule.source() != source.getType() || !rule.world().equals(source.getWorld().getName())) continue;
+            if (ThreadLocalRandom.current().nextDouble() < rule.chance())
+                Bukkit.getScheduler().runTask(this, () -> replace(source, rule));
+            return;
+        }
+    }
+
+    // Do not remove the vanilla mob until a replacement has actually joined the world.
+    private void replace(LivingEntity source, NaturalRule rule) {
+        if (catalog.natural().get(rule.id()) != rule || !source.isValid() || source.isDead()
+                || source.customName() != null || !source.getPassengers().isEmpty() || source.isInsideVehicle()
+                || !source.getWorld().getName().equals(rule.world()) || actors.size() >= LIMIT) return;
+        String key = "natural/" + rule.id();
+        if (actors.values().stream().filter(a -> key.equals(a.spawner)).count() >= rule.limit()) return;
+        try {
+            UUID created = create(rule.mob(), source.getLocation(), key);
+            if (!source.isValid()) { remove(created); return; }
+            source.remove();
+            replacements++;
+        } catch (IllegalArgumentException unavailable) {
+            // A cancelled spawn or missing dependency leaves the source intact.
         }
     }
 
@@ -236,7 +272,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         Arrays.sort(sample);
         long p95 = sample.length == 0 ? 0 : sample[(int) Math.ceil(sample.length * .95) - 1];
         return "p95Micros=" + p95 + " active=" + actors.size() + " decisions=" + decisions + " peakMicros=" + peakMicros
-                + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
+                + " replacements=" + replacements + " orders=" + board.size() + " pending=" + pendingCleanup.size() + " skill=" + skills.available();
     }
 
     @Override public boolean remove(UUID id) {
@@ -311,6 +347,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     @Override public void onDisable() {
+        if (store != null) {
+            try { store.save(spawns, tick); }
+            catch (IOException error) { getLogger().log(Level.SEVERE, "Cannot save spawn countdowns", error); }
+        }
         for (UUID id : Set.copyOf(actors.keySet())) remove(id);
         flushCleanup();
     }

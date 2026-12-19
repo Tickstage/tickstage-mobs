@@ -62,7 +62,8 @@ writeFileSync("mobs.yml", mobsYaml(catalog), { flag: "wx" });
 | phases | 首段 threshold 为 1，之后严格递减且大于 0。每段 id 唯一 |
 | skill、skillLevel、skillRange、target | 后三项需要同阶段提供已注册的 skill。目标为 enemy、point 或 self，须与 Skill 定义一致。距离不超过视野且至多 64 格 |
 | drops | material 使用 Paper Material 名称，amount 为 1 到 64 的整数，chance 为 0 到 1 的概率 |
-| spawns | 每个固定刷怪点必须引用同一份配置中的已有模板，完整填写 world、x、y、z |
+| spawns | 固定点或区域刷怪，填写 world、x、y、z 和同一份配置中的模板 ID |
+| natural | 自然生成规则，填写 world、source 和已有模板 ID。每个世界的同一种来源实体只能对应一条规则 |
 
 阶段按字段继承模板倍率。上例进入 pressure 后近战倍率为 2，接近倍率仍为 1.2。SDK 仅导出显式配置的字段，继承由服务端解析。倍率不改变射程和冷却等条件。
 
@@ -191,3 +192,29 @@ const catalog = defineMobs({
 在仓库根目录运行 `node sdk/squad.ts ./squad-output`，可生成四个同队模板。rush 是基础模板，lead、wing 和 sentry 分别继承它并设置角色。队长固定 2 级，基础生命 60，每级增加 10，初始生命应为 70。
 
 将模板合并到测试服配置后，先校验并重载。将四只怪物放在同一世界且互距小于 24 格的位置，安排两名可攻击玩家，分别观察 `/tmobs trace <uuid>` 中的目标与仇恨。示例通过 `behavior: { action: "wait" }` 让怪物原地选敌，方便核对目标共享。要观察实际侧翼运动，先移除 rush 的等待行为，再重新生成实例。
+
+## 区域、波次与自然生成
+
+`spawns` 和 `natural` 都是可选的顶层映射。下面的例子在固定高度的水平圆内每波最多生成 3 个守卫，另为指定世界自然生成的僵尸配置一条替换规则。使用前请按实际世界修改坐标和世界名。
+
+```ts
+import { defineMobs } from "./index.ts";
+
+const catalog = defineMobs({
+  mobs: { guard: { entity: "HUSK" } },
+  spawns: {
+    gate: {
+      world: "world", x: 10.5, y: 72, z: -5.5, mob: "guard",
+      radius: 6, waveSize: 3, limit: 8, respawnTicks: 200,
+    },
+  },
+  natural: {
+    patrol: { world: "world", source: "ZOMBIE", mob: "guard", chance: 0.1, limit: 16 },
+  },
+});
+```
+
+- `spawns.*.radius` 为 0 到 64 格的水平半径。默认 0，沿用原坐标。大于 0 时 X、Z 在圆内变化，Y 固定。玩家激活距离由 `activationRange` 单独控制。
+- `spawns.*.waveSize` 默认为 1，是 1 到该点 `limit` 的整数。该点存活上限 `limit` 默认 1，配置多只一波时需同时提高上限。实际生成数还受剩余名额和有效位置限制。
+- `natural` 的每个键使用模板 ID 的命名规则。每条规则必须提供非空世界名、来源实体 `source` 和模板引用 `mob`。来源可选 ZOMBIE、HUSK、VINDICATOR、SKELETON 或 WITHER_SKELETON。世界名区分大小写，重复的世界和来源组合会被拒绝。
+- `natural.*.chance` 为 0 到 1 的概率，默认 1。每条规则的 `limit` 为 1 到 128 的整数，默认 16。自然生成和固定点可以引用同一个已定义的模板。

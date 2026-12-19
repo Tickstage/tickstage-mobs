@@ -416,3 +416,59 @@ test("squad fixture emits four stationary roles and a levelled leader without ov
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("area spawns bound wave size by the explicit or default spawn limit", () => {
+  const mobs = { guard: { entity: "HUSK" } } as const;
+  const point = { mob: "guard", world: "world", x: 1, y: 64, z: -1 };
+  const yaml = mobsYaml({ mobs, spawns: {
+    old: point,
+    fixed: { ...point, radius: 0, waveSize: 1 },
+    ring: { ...point, radius: 6.5, waveSize: 3, limit: 5 },
+    large: { ...point, radius: 64, waveSize: 128, limit: 128 },
+  } });
+  assert.equal(yaml.match(/"waveSize":/g)?.length, 3);
+  assert.match(yaml, /"radius": 6.5/);
+  assert.match(yaml, /"waveSize": 128/);
+  for (const radius of [-0.1, 64.1, NaN, Infinity, "2", null])
+    assert.throws(() => mobsYaml({ mobs, spawns: { gate: { ...point, radius } } } as Catalog), /spawns.gate.radius:/);
+  for (const waveSize of [0, 1.5, 3, NaN, Infinity])
+    assert.throws(() => mobsYaml({ mobs, spawns: { gate: { ...point, limit: 2, waveSize } } }), /spawns.gate.waveSize:/);
+  assert.throws(() => mobsYaml({ mobs, spawns: { gate: { ...point, waveSize: 2 } } }), /spawns.gate.waveSize:/);
+});
+
+test("natural rules resolve templates and isolate exact world and source pairs", () => {
+  const mobs = { guard: { entity: "HUSK" }, veteran: { extends: "guard" } } as const;
+  const rule = { world: "world", source: "ZOMBIE", mob: "veteran" } as const;
+  const yaml = mobsYaml({ mobs, natural: {
+    "demo:gate": rule,
+    second: { ...rule, world: "World", chance: 0, limit: 1 },
+    third: { ...rule, source: "VINDICATOR", chance: 1, limit: 128 },
+    fourth: { ...rule, source: "SKELETON", chance: 0.125 },
+    fifth: { ...rule, source: "WITHER_SKELETON" },
+    sixth: { ...rule, source: "HUSK" },
+  } });
+  assert.match(yaml, /"natural":\s+"demo:gate":/);
+  assert.equal(yaml.match(/"source":/g)?.length, 6);
+  assert.equal(yaml.match(/"limit":/g)?.length, 2);
+  assert.equal(yaml.match(/"chance":/g)?.length, 3);
+  assert.throws(() => defineMobs({ mobs, natural: { a: rule, b: { ...rule, mob: "guard", chance: 0 } } }),
+    /natural.b.source:.*natural.a/);
+});
+
+test("natural rule diagnostics cover invalid maps, IDs, missing fields, references and numeric bounds", () => {
+  const mobs = { guard: { entity: "HUSK" } } as const;
+  const rule = { world: "world", source: "HUSK", mob: "guard" } as const;
+  const validate = (natural: unknown) => mobsYaml({ mobs, natural } as Catalog);
+  assert.throws(() => validate([]), /natural:/);
+  assert.throws(() => validate({ "bad/name": rule }), /natural.bad\/name:/);
+  assert.throws(() => validate({ test: {} }), /natural.test.world:/);
+  assert.throws(() => validate({ test: { world: "world" } }), /natural.test.source:/);
+  assert.throws(() => validate({ test: { world: "world", source: "HUSK" } }), /natural.test.mob:/);
+  for (const [field, values] of Object.entries({
+    source: ["CREEPER", "husk", false], world: [" ", "", null, 3],
+    mob: ["unknown", "constructor", "bad/id"], limit: [0, 1.5, 129, NaN],
+    chance: [-0.01, 1.01, Infinity, "1"], radius: [2],
+  })) for (const value of values)
+    assert.throws(() => validate({ test: { ...rule, [field]: value } }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("natural.test." + field + ":"));
+});

@@ -8,10 +8,16 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.bukkit.configuration.InvalidConfigurationException;
 
-public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns) {
+public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns,
+                         Map<String, NaturalRule> natural) {
+    public MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> spawns) {
+        this(mobs, spawns, Map.of());
+    }
+
     public MobCatalog {
         mobs = Collections.unmodifiableMap(new LinkedHashMap<>(mobs));
         spawns = Collections.unmodifiableMap(new LinkedHashMap<>(spawns));
+        natural = Collections.unmodifiableMap(new LinkedHashMap<>(natural));
     }
 
     public static MobCatalog load(File file) throws IOException, InvalidConfigurationException {

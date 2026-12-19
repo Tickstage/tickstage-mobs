@@ -87,4 +87,56 @@ class SpawnSchedulerTest {
         assertEquals(points.keySet(), visited);
         assertThrows(IllegalArgumentException.class, () -> spawn(0));
     }
+
+    private static SpawnPoint wave(String id, int size) {
+        return new SpawnPoint(id, "guard", "world", 10, 64, 8, 100, 20, 16, 0, size);
+    }
+
+    @Test void partialWaveYieldsToOtherPointsAndResumesWithoutOverfilling() {
+        var points = new LinkedHashMap<String, SpawnPoint>();
+        points.put("a", wave("a", 18));
+        points.put("b", wave("b", 1));
+        scheduler.reload(points);
+        assertEquals(8, spawn(0));
+        var ids = new StringBuilder();
+        assertEquals(8, scheduler.tick(1, p -> true, p -> 0, p -> {
+            ids.append(p.id());
+            return true;
+        }));
+        assertEquals("baaaaaaa", ids.toString());
+        assertEquals(3, spawn(2));
+        assertEquals(0, spawn(100));
+        assertEquals(1, spawn(101));
+        assertEquals(8, spawn(102));
+    }
+
+    @Test void clipsAtAvailableSlotsAndDoesNotAccumulateMissedWaves() {
+        scheduler.reload(Map.of("a", wave("a", 10)));
+        assertEquals(2, scheduler.tick(2, p -> true, p -> 18, p -> true));
+        assertEquals(0, spawn(101));
+        assertEquals(0, scheduler.tick(150, p -> true, p -> 20, p -> fail()));
+        assertEquals(1, scheduler.tick(401, p -> true, p -> 19, p -> true));
+        assertEquals(0, spawn(402));
+    }
+
+    @Test void partialFailureRetriesOnlyUnfinishedMembers() {
+        scheduler.reload(Map.of("a", wave("a", 5)));
+        AtomicInteger attempts = new AtomicInteger();
+        assertEquals(2, scheduler.tick(10, p -> true, p -> 0, p -> attempts.incrementAndGet() != 3));
+        assertEquals(3, attempts.get());
+        assertEquals(0, spawn(29));
+        assertEquals(3, spawn(30));
+        assertEquals(0, spawn(129));
+        assertEquals(5, spawn(130));
+    }
+
+    @Test void reloadInsideWaveStopsOldSnapshotAndClampsPendingCount() {
+        scheduler.reload(Map.of("a", wave("a", 6)));
+        assertEquals(1, scheduler.tick(0, p -> true, p -> 0, p -> {
+            scheduler.reload(Map.of("a", wave("a", 2)));
+            return true;
+        }));
+        assertEquals(2, spawn(1));
+        assertEquals(0, spawn(2));
+    }
 }

@@ -20,6 +20,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final Map<UUID,Actor> actors = new LinkedHashMap<>();
     private final Set<UUID> pendingCleanup = new LinkedHashSet<>();
+    private final SpawnScheduler spawns = new SpawnScheduler();
     private MobCatalog catalog;
     private SkillBridge skills;
     private long tick, decisions, peakMicros;
@@ -55,6 +56,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
         if (apply) {
             catalog = next;
+            spawns.reload(next.spawns());
             if (!unavailable.isEmpty()) getLogger().warning("Skill unavailable for " + unavailable);
         }
         return "templates=" + next.mobs().size() + " spawns=" + next.spawns().size() + " unavailable=" + unavailable;
@@ -104,10 +106,33 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
     }
 
+    private boolean active(SpawnPoint point) {
+        World world = Bukkit.getWorld(point.world());
+        if (world == null) return false;
+        Location at = new Location(world, point.x(), point.y(), point.z());
+        if (!at.isChunkLoaded()) return false;
+        return at.getNearbyPlayers(point.activationRange()).stream().anyMatch(p ->
+                Actor.eligible(p) && at.distanceSquared(p.getLocation()) <= point.activationRange() * point.activationRange());
+    }
+
+    private boolean trySpawn(SpawnPoint point) {
+        try {
+            create(point.mob(), new Location(Bukkit.getWorld(point.world()), point.x(), point.y(), point.z()), point.id());
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
     private void pulse() {
         tick++;
         long start = System.nanoTime();
         flushCleanup();
+        if (!catalog.spawns().isEmpty() && actors.size() < LIMIT) {
+            spawns.tick(tick, this::active,
+                    point -> (int) actors.values().stream().filter(a -> point.id().equals(a.spawner)).count(),
+                    this::trySpawn);
+        }
         for (Actor actor : List.copyOf(actors.values())) {
             if (actor.nextStep > tick || actors.get(actor.id()) != actor) continue;
             actor.nextStep = tick + 5;
@@ -142,6 +167,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @Override public boolean remove(UUID id) {
         Actor actor = actors.remove(id);
         if (actor == null) return false;
+        actor.hide();
         actor.brain.remove();
         pendingCleanup.add(id);
         actor.mob.remove();
@@ -159,6 +185,15 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         var actor = actors.get(id);
         if (actor == null || !Actor.eligible(Bukkit.getPlayer(player))) return false;
         actor.brain.damage(tick, player, value);
+        int radius = actor.spec.assistRadius();
+        if (radius > 0 && !actor.spec.faction().equals("neutral")) {
+            Location at = actor.mob.getLocation();
+            for (Actor ally : actors.values()) {
+                if (ally == actor || !actor.spec.faction().equals(ally.spec.faction())) continue;
+                if (ally.mob.getWorld() == at.getWorld() && ally.mob.getLocation().distanceSquared(at) <= radius * radius)
+                    ally.brain.damage(tick, player, value * 0.5);
+            }
+        }
         return true;
     }
 
@@ -173,6 +208,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     public void death(EntityDeathEvent event) {
         Actor actor = actors.remove(event.getEntity().getUniqueId());
         if (actor == null) return;
+        actor.hide();
         actor.brain.die();
         pendingCleanup.add(actor.id());
         event.getDrops().clear();
@@ -186,7 +222,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @EventHandler public void unload(EntitiesUnloadEvent event) {
         for (Entity entity : event.getEntities()) {
             UUID id = entity.getUniqueId();
-            if (actors.remove(id) != null) pendingCleanup.add(id);
+            Actor actor = actors.remove(id);
+            if (actor != null) {
+                actor.hide();
+                pendingCleanup.add(id);
+            }
         }
     }
 

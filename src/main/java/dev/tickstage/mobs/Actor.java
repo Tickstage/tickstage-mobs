@@ -1,6 +1,8 @@
 package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.ai.Brain;
+import dev.tickstage.mobs.ai.PhaseMachine;
+import org.bukkit.boss.*;
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.skill.SkillBridge;
 import org.bukkit.*;
@@ -16,7 +18,9 @@ final class Actor {
     private final SkillBridge skills;
     private Brain.Decision last;
     private long nextAttack, nextCast, nextPath, returnSince, encounter;
-    private int phase;
+    private final PhaseMachine phases;
+    private final BossBar bar;
+    private SkillBridge.Ticket ticket;
     private String castResult = "-";
     long nextStep;
     long paths, attacks, casts;
@@ -27,12 +31,14 @@ final class Actor {
         this.spawner = spawner;
         this.skills = skills;
         home = mob.getLocation();
+        phases = new PhaseMachine(spec.phases());
+        bar = spec.bossBar() ? Bukkit.createBossBar(spec.name(), BarColor.RED, BarStyle.SOLID) : null;
         brain = new Brain(spec.threatDecay());
     }
 
     UUID id() { return mob.getUniqueId(); }
     MobsApi.Snapshot snapshot() {
-        return new MobsApi.Snapshot(id(), spec.id(), brain.state().name(), spec.phases().get(phase).id(),
+        return new MobsApi.Snapshot(id(), spec.id(), brain.state().name(), phases.current().id(),
                 brain.target(), mob.getHealth(), encounter, last == null ? "-" : last.action().name(), castResult);
     }
 
@@ -54,9 +60,16 @@ final class Actor {
     }
 
     private void restore() {
-        phase = 0;
+        phases.reset();
+        hide();
+        ticket = null;
+        castResult = "-";
         nextAttack = nextCast = nextPath = 0;
         mob.setHealth(spec.health());
+    }
+
+    void hide() {
+        if (bar != null) bar.removeAll();
     }
 
     void stop() {
@@ -75,15 +88,22 @@ final class Actor {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
-        if (before != Brain.State.RETURNING) {
-            int old = phase;
-            while (phase + 1 < spec.phases().size() &&
-                    mob.getHealth() / spec.health() <= spec.phases().get(phase + 1).threshold()) phase++;
-            if (phase != old) skills.cancel(id());
+        if (before != Brain.State.RETURNING && phases.update(mob.getHealth(), spec.health())) {
+            skills.cancel(id());
+            ticket = null;
         }
-        var current = spec.phases().get(phase);
+        if (ticket != null) {
+            var status = skills.status(ticket);
+            if (status != null && !status.finished()) {
+                castResult = status.phase();
+            } else {
+                castResult = status == null ? "UNKNOWN" : status.phase() + "/" + status.result();
+                ticket = null;
+            }
+        }
+        var current = phases.current();
         boolean usesSkill = !current.skill().isEmpty();
-        boolean ready = usesSkill && tick >= nextCast && skills.cooldownRemaining(id(), current.skill()) == 0;
+        boolean ready = ticket == null && usesSkill && tick >= nextCast && skills.cooldownRemaining(id(), current.skill()) == 0;
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
             for (Player p : at.getNearbyPlayers(spec.leash())) {
@@ -94,13 +114,17 @@ final class Actor {
             }
         }
         var policy = new Brain.Policy(spec.sight(), spec.leash(), spec.loseSightTicks(), spec.reach(),
-                0, current.skillRange(), tick >= nextAttack, ready, spec.threatDecay(), spec.switchRatio());
+                spec.keepDistance(), current.skillRange(), ticket == null && tick >= nextAttack, ready, spec.threatDecay(), spec.switchRatio());
         last = brain.step(tick, at.distance(home), observed, policy);
         var state = brain.state();
         if (before != state) {
             nextPath = 0;
             if (state == Brain.State.COMBAT) encounter++;
-            if (before == Brain.State.COMBAT) skills.clearOwned(id());
+            if (before == Brain.State.COMBAT) {
+                skills.clearOwned(id());
+                ticket = null;
+                hide();
+            }
             if (state == Brain.State.RETURNING) returnSince = tick;
             if (state == Brain.State.IDLE) restore();
         }
@@ -108,6 +132,17 @@ final class Actor {
         if (state == Brain.State.RETURNING) {
             if (tick - returnSince > 400 || !home.isChunkLoaded()) return false;
             navigate(home, spec.speed(), tick);
+            return true;
+        }
+        if (bar != null && state == Brain.State.COMBAT) {
+            bar.setTitle(spec.name() + " · " + current.id());
+            bar.setProgress(Math.clamp(mob.getHealth() / spec.health(), 0, 1));
+            Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
+            for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
+            for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
+        }
+        if (ticket != null) {
+            stop();
             return true;
         }
         Player target = last.target() == null ? null : Bukkit.getPlayer(last.target());
@@ -121,6 +156,15 @@ final class Actor {
             navigate(target.getLocation(), speed, tick);
             return true;
         }
+        if (last.action() == Brain.Action.RETREAT) {
+            var delta = at.toVector().subtract(target.getLocation().toVector()).setY(0);
+            if (delta.lengthSquared() > 0.001) {
+                Location away = at.clone().add(delta.normalize().multiply(3));
+                if (away.isChunkLoaded() && away.distance(home) <= spec.leash()) navigate(away, speed, tick);
+                else stop();
+            } else stop();
+            return true;
+        }
         stop();
         double distance = mob.getLocation().distance(target.getLocation());
         if (last.action() == Brain.Action.MELEE && distance <= spec.reach() && tick >= nextAttack) {
@@ -130,7 +174,13 @@ final class Actor {
         } else if (last.action() == Brain.Action.CAST && distance <= current.skillRange() && ready) {
             nextCast = tick + 10;
             casts++;
-            castResult = skills.cast(id(), target.getUniqueId(), current.skill(), current.skillLevel());
+            var admission = switch (current.target()) {
+                case "point" -> skills.castAtTracked(id(), target.getLocation(), current.skill(), current.skillLevel());
+                case "self" -> skills.castTracked(id(), null, current.skill(), current.skillLevel());
+                default -> skills.castTracked(id(), target.getUniqueId(), current.skill(), current.skillLevel());
+            };
+            ticket = admission.ticket();
+            castResult = admission.result();
             if (castResult.equals("ERROR")) nextCast = Long.MAX_VALUE;
         }
         return true;

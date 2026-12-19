@@ -219,6 +219,18 @@ interface MobFields {
   rewards?: Rewards;
 }
 
+const spawnTimes = ["any", "day", "night"] as const;
+const spawnWeather = ["any", "clear", "rain", "thunder"] as const;
+
+export interface SpawnConditions {
+  time?: typeof spawnTimes[number];
+  weather?: typeof spawnWeather[number];
+  minLight?: number;
+  maxLight?: number;
+  minPlayers?: number;
+  biome?: `${string}:${string}`;
+}
+
 export interface SpawnPoint {
   mob: string;
   world: string;
@@ -230,6 +242,8 @@ export interface SpawnPoint {
   activationRange?: number;
   radius?: number;
   waveSize?: number;
+  searchHeight?: number;
+  conditions?: SpawnConditions;
 }
 
 export interface NaturalRule {
@@ -702,6 +716,22 @@ function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"])
   }
 }
 
+function validateSpawnConditions(conditions: SpawnConditions | undefined, path: string) {
+  if (conditions === undefined) return;
+  mapping(conditions, path, ["time", "weather", "minLight", "maxLight", "minPlayers", "biome"]);
+  if (conditions.time !== undefined)
+    check(spawnTimes.includes(conditions.time), path + ".time", "expected any, day or night");
+  if (conditions.weather !== undefined)
+    check(spawnWeather.includes(conditions.weather), path + ".weather", "expected any, clear, rain or thunder");
+  range(conditions.minLight, path + ".minLight", 0, 15, true);
+  range(conditions.maxLight, path + ".maxLight", conditions.minLight ?? 0, 15, true);
+  range(conditions.minPlayers, path + ".minPlayers", 1, 128, true);
+  if (conditions.biome !== undefined) {
+    id(conditions.biome, path + ".biome");
+    check(conditions.biome.includes(":"), path + ".biome", "expected namespace:id");
+  }
+}
+
 /** Keep literal IDs and let the server apply defaults for unspecified fields. */
 export function defineMobs<const T extends Catalog>(catalog: T): T {
   mapping(catalog, "root", ["mobs", "spawns", "natural", "lootTables", "budget"]);
@@ -718,7 +748,8 @@ export function defineMobs<const T extends Catalog>(catalog: T): T {
   for (const [key, point] of Object.entries(catalog.spawns ?? {})) {
     const p = "spawns." + key;
     id(key, p);
-    mapping(point, p, ["mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange", "radius", "waveSize"]);
+    mapping(point, p, ["mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange",
+      "radius", "waveSize", "searchHeight", "conditions"]);
     id(point.mob, p + ".mob");
     check(Object.hasOwn(catalog.mobs, point.mob), p + ".mob", "unknown template");
     text(point.world, p + ".world");
@@ -732,6 +763,8 @@ export function defineMobs<const T extends Catalog>(catalog: T): T {
     range(point.activationRange, p + ".activationRange", 1, 128);
     range(point.radius, p + ".radius", 0, 64);
     range(point.waveSize, p + ".waveSize", 1, point.limit ?? 1, true);
+    range(point.searchHeight, p + ".searchHeight", 0, 8, true);
+    validateSpawnConditions(point.conditions, p + ".conditions");
   }
   if (catalog.natural !== undefined) mapping(catalog.natural, "natural");
   const matches = new Map<string, string>();

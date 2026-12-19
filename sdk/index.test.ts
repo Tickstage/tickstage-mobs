@@ -1095,3 +1095,44 @@ test("combat fields, scale and animation hooks reject wrong types and out-of-ran
   for (const key of ["spawn", "windup"])
     rejectMob({ model: { id: "guard", animations: { [key]: "bad name" } } }, "model.animations." + key);
 });
+
+test("spawn search and center conditions preserve omissions and accept boundary values", () => {
+  const point = { mob: "guard", world: "world", x: 0, y: 64, z: 1 };
+  const yaml = mobsYaml({ mobs: { guard: { entity: "HUSK" } }, spawns: {
+    legacy: point,
+    free: { ...point, conditions: { time: "any", weather: "any" } },
+    bright: { ...point, searchHeight: 8, conditions: {
+      time: "day", weather: "clear", minLight: 15, maxLight: 15, minPlayers: 128, biome: "minecraft:plains",
+    } },
+    dark: { ...point, searchHeight: 0, conditions: {
+      time: "night", weather: "rain", minLight: 0, maxLight: 0, minPlayers: 1,
+    } },
+    storm: { ...point, conditions: { weather: "thunder", biome: "pack:cold_forest" } },
+  } });
+  assert.equal(yaml.match(/"searchHeight":/g)?.length, 2);
+  assert.equal(yaml.match(/"conditions":/g)?.length, 4);
+  assert.match(yaml, /"minLight": 0\s+"maxLight": 0/);
+  assert.match(yaml, /"biome": "minecraft:plains"/);
+  assert.match(yaml, /"weather": "thunder"/);
+});
+
+test("spawn conditions reject unknown filters, inverted light bounds and invalid biome references", () => {
+  const point = { mob: "guard", world: "world", x: 0, y: 64, z: 1 };
+  const validate = (fields: Record<string, unknown>) => defineMobs({
+    mobs: { guard: { entity: "HUSK" } }, spawns: { gate: { ...point, ...fields } },
+  });
+  for (const searchHeight of [-1, 9, 2.5, NaN, true, null])
+    assert.throws(() => validate({ searchHeight }), /spawns.gate.searchHeight:/);
+  for (const conditions of [[], false, null, "day"])
+    assert.throws(() => validate({ conditions }), /spawns.gate.conditions:/);
+  assert.throws(() => validate({ conditions: { minLight: 7, maxLight: 6 } }), /spawns.gate.conditions.maxLight:/);
+  for (const [field, values] of Object.entries({
+    time: ["dawn", "Day", 1], weather: ["storm", "Rain", true], minLight: [-1, 16, 0.5],
+    maxLight: [16, -1, 14.5, Infinity], minPlayers: [0, 129, 2.1, "2"],
+    biome: ["plains", "Bad:name", "minecraft:", "mod:a:b", "m:" + "x".repeat(95)],
+    unknown: [1],
+  })) for (const value of values)
+    assert.throws(() => validate({ conditions: { [field]: value } }), (error: unknown) =>
+      error instanceof TypeError && error.message.startsWith("spawns.gate.conditions." + field + ":"));
+  rejectMob({ conditions: {} }, "conditions");
+});

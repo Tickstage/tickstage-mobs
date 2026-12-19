@@ -15,7 +15,9 @@ final class GroundNavigation implements Navigation {
     private final MobTemplate spec;
     private long due;
     private long attempts;
-    private long blocked;
+    private long blocked, detours;
+    private Location progress;
+    private long progressTick;
     private String mode = "STOP";
     private Location destination;
 
@@ -28,12 +30,13 @@ final class GroundNavigation implements Navigation {
     public void stop() {
         if (!mode.equals("STOP") || mob.getPathfinder().hasPath()) mob.getPathfinder().stopPathfinding();
         destination = null;
+        progress = null;
         mode = "STOP";
         due = 0;
     }
 
     public String trace() {
-        return " paths=" + attempts + " motion=" + mode + " blocked=" + blocked + " destination="
+        return " paths=" + attempts + " motion=" + mode + " blocked=" + blocked + " detours=" + detours + " destination="
                 + (destination == null ? "-" : destination.toVector().toBlockVector());
     }
 
@@ -48,6 +51,26 @@ final class GroundNavigation implements Navigation {
     public void toward(String action, Location to, double speed, long tick) {
         if (!begin(action, tick)) return;
         if (to.isChunkLoaded() && to.getWorld() == mob.getWorld()) {
+            var at = mob.getLocation();
+            if (progress == null || at.distanceSquared(progress) >= .25 || at.distanceSquared(to) < 2.25) {
+                progress = at;
+                progressTick = tick;
+            } else if (tick - progressTick >= 60) {
+                progressTick = tick;
+                mob.getPathfinder().stopPathfinding();
+                var self = new Point(at.getX(), at.getZ());
+                var goal = new Point(to.getX(), to.getZ());
+                // Try a short, fully reachable sidestep before resubmitting the direct path.
+                var options = TacticalMotion.strafe(self, goal, at.distance(to), (blocked++ & 1) == 0);
+                for (var option : options) {
+                    var side = landing(at, option);
+                    if (side != null && followSafePath(side, speed)) {
+                        detours++;
+                        due = tick + Math.max(15, spec.movement().repathTicks());
+                        return;
+                    }
+                }
+            }
             attempts++;
             if (mob.getPathfinder().moveTo(to, speed)) {
                 destination = to.clone();
@@ -81,18 +104,21 @@ final class GroundNavigation implements Navigation {
                 Location goal = landing(at, point);
                 if (goal == null) continue;
                 budget--;
-                attempts++;
-                var path = mob.getPathfinder().findPath(goal);
-                if (path == null || !path.canReachFinalPoint() || path.getFinalPoint() == null
-                        || path.getFinalPoint().distanceSquared(goal) > 2.25
-                        || path.getPoints().stream().anyMatch(p -> !safe(p))) continue;
-                if (mob.getPathfinder().moveTo(path, speed)) {
-                    destination = goal;
-                    return;
-                }
+                if (followSafePath(goal, speed)) return;
             }
         }
         failed();
+    }
+
+    private boolean followSafePath(Location goal, double speed) {
+        attempts++;
+        var path = mob.getPathfinder().findPath(goal);
+        if (path == null || !path.canReachFinalPoint() || path.getFinalPoint() == null
+                || path.getFinalPoint().distanceSquared(goal) > 2.25
+                || path.getPoints().stream().anyMatch(p -> !safe(p))) return false;
+        if (!mob.getPathfinder().moveTo(path, speed)) return false;
+        destination = goal;
+        return true;
     }
 
     private void failed() {

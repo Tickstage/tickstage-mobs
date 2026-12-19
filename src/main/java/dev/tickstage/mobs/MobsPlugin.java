@@ -212,14 +212,24 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         World world = Bukkit.getWorld(point.world());
         if (world == null) return false;
         Location at = new Location(world, point.x(), point.y(), point.z());
-        if (!at.isChunkLoaded()) return false;
-        return at.getNearbyPlayers(point.activationRange()).stream().anyMatch(p ->
-                Actor.eligible(p) && at.distanceSquared(p.getLocation()) <= point.activationRange() * point.activationRange());
+        if (!at.isChunkLoaded() || at.getBlockY() < world.getMinHeight() || at.getBlockY() >= world.getMaxHeight())
+            return false;
+        var conditions = point.conditions();
+        int players = 0;
+        double radius = point.activationRange();
+        for (var player : at.getNearbyPlayers(radius)) {
+            if (Actor.eligible(player) && at.distanceSquared(player.getLocation()) <= radius * radius
+                    && ++players >= conditions.minPlayers()) break;
+        }
+        if (players < conditions.minPlayers()) return false;
+        int light = conditions.minLight() == 0 && conditions.maxLight() == 15 ? 0 : at.getBlock().getLightLevel();
+        String biome = conditions.biome().isEmpty() ? "" : at.getBlock().getBiome().getKey().toString();
+        return conditions.matches(world.getTime(), world.hasStorm(), world.isThundering(), light, players, biome);
     }
 
     private boolean trySpawn(SpawnPoint point) {
         try {
-            var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, catalog.mobs().get(point.mob()).movement().mode(), ThreadLocalRandom.current());
+            var at = SpawnArea.pick(Bukkit.getWorld(point.world()), point, catalog.mobs().get(point.mob()), ThreadLocalRandom.current());
             if (at == null) return false;
             create(point.mob(), at, point.id());
             return true;

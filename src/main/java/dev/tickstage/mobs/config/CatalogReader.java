@@ -542,7 +542,8 @@ record CatalogReader(String path, Map<?, ?> values) {
     }
 
     private SpawnPoint spawn(String id, Map<String, MobTemplate> mobs) {
-        keys("mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange", "radius", "waveSize");
+        keys("mob", "world", "x", "y", "z", "respawnTicks", "limit", "activationRange", "radius", "waveSize",
+                "conditions", "searchHeight");
         String mob = text("mob", null);
         if (!mobs.containsKey(mob)) throw bad("mob", "unknown template " + mob);
         int limit = integer("limit", 1, 1, 128);
@@ -550,7 +551,23 @@ record CatalogReader(String path, Map<?, ?> values) {
                 number("x", null, -29999984, 29999984), number("y", null, -2048, 2048),
                 number("z", null, -29999984, 29999984), integer("respawnTicks", 200, 1, 1728000),
                 limit, number("activationRange", 32, 1, 128), number("radius", 0, 0, 64),
-                integer("waveSize", 1, 1, limit));
+                integer("waveSize", 1, 1, limit), spawnConditions(), integer("searchHeight", 0, 0, 8));
+    }
+
+    private SpawnConditions spawnConditions() {
+        if (!values.containsKey("conditions")) return SpawnConditions.DEFAULT;
+        var row = child("conditions");
+        row.keys("time", "weather", "minLight", "maxLight", "minPlayers", "biome");
+        String time = row.text("time", "any");
+        if (!Set.of("any", "day", "night").contains(time)) throw row.bad("time", "expected any, day or night");
+        String weather = row.text("weather", "any");
+        if (!Set.of("any", "clear", "rain", "thunder").contains(weather))
+            throw row.bad("weather", "expected any, clear, rain or thunder");
+        int low = row.integer("minLight", 0, 0, 15);
+        String biome = row.optionalId("biome");
+        if (!biome.isEmpty() && !biome.contains(":")) throw row.bad("biome", "expected namespace:biome");
+        return new SpawnConditions(time, weather, low, row.integer("maxLight", 15, low, 15),
+                row.integer("minPlayers", 1, 1, 128), biome);
     }
 
     private NaturalRule naturalRule(String id, Map<String, MobTemplate> mobs) {

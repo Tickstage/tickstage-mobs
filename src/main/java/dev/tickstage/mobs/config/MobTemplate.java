@@ -1,0 +1,24 @@
+package dev.tickstage.mobs.config;
+
+import java.util.List;
+import org.bukkit.entity.EntityType;
+
+/** Speed is a navigation multiplier. Threat decay is a fraction per second. */
+public record MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                          double damage, double reach, int attackTicks, double sight, double leash,
+                          int loseSightTicks, double threatDecay, double switchRatio,
+                          List<Phase> phases, List<Drop> drops, String faction,
+                          double keepDistance, boolean bossBar, int assistRadius) {
+    public MobTemplate(String id, String name, EntityType entity, double health, double speed,
+                       double damage, double reach, int attackTicks, double sight, double leash,
+                       int loseSightTicks, double threatDecay, double switchRatio,
+                       List<Phase> phases, List<Drop> drops) {
+        this(id, name, entity, health, speed, damage, reach, attackTicks, sight, leash,
+                loseSightTicks, threatDecay, switchRatio, phases, drops, "neutral", 0, false, 0);
+    }
+
+    public MobTemplate {
+        phases = List.copyOf(phases);
+        drops = List.copyOf(drops);
+    }
+}

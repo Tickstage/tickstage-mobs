@@ -109,8 +109,10 @@ public final class RoutineRunner {
         reason = cause;
     }
 
-    public String trace() {
-        return " routine=" + (running() ? "RUNNING" : "IDLE") + " routineSteps=" + steps
+    public String trace() { return " routine=" + summary(); }
+
+    public String summary() {
+        return (running() ? "RUNNING" : "IDLE") + " routineSteps=" + steps
                 + " routineSkipped=" + skipped + " routineReason=" + reason;
     }
 }

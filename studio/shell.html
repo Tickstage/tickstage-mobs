@@ -32,20 +32,26 @@ button,input,select,textarea{font:inherit}
 <body>
 <header class="ms-top"><div class="ms-wrap ms-row">
 <div class="ms-brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="#66e3c4" d="m18 1 15 8.5-15 8.6L3 9.5z"/><path fill="#3cbda3" d="m3 13 13.5 7.8V35L3 27z"/><path fill="#247e75" d="M33 13 19.5 20.8V35L33 27z"/></svg><div><small>TICKSTAGE</small>Mobs Studio</div></div>
-<nav class="ms-nav" aria-label="工作区"><button id="editTab" aria-pressed="true">模板编辑</button><button id="replayTab" aria-pressed="false">战斗回放</button></nav>
+<nav class="ms-nav" aria-label="工作区"><button id="editTab" aria-pressed="true">模板编辑</button><button id="replayTab" aria-pressed="false">战斗回放</button><button id="tuneTab" aria-pressed="false">实例调参</button></nav>
 <span class="ms-off"><b>●</b>本地离线 · Paper 1.21.11</span>
 </div></header>
 <main class="ms-wrap"><section class="ms-page" id="editor"></section><section class="ms-page" id="viewer" hidden></section>
+<section class="ms-page" id="tune" hidden></section>
 <footer class="ms-foot">所有操作仅在本地进行。编辑后请下载文件保存。录制文件可能包含玩家 UUID 与位置。</footer></main>
 <script>
 /*COMPONENTS*/
 const editor = document.getElementById('editor'), viewer = document.getElementById('viewer');
 const editTab = document.getElementById('editTab'), replayTab = document.getElementById('replayTab');
 let initialized = false;
-function switchPage(replay) {
-  editor.hidden = replay;
+const tunePane = document.getElementById('tune'), tuneButton = document.getElementById('tuneTab');
+mountTuning(tunePane);
+tuneButton.onclick = () => switchPage(false, true);
+function switchPage(replay, tuning = false) {
+  tunePane.hidden = !tuning;
+  tuneButton.setAttribute('aria-pressed', String(tuning));
+  editor.hidden = replay || tuning;
   viewer.hidden = !replay;
-  editTab.setAttribute('aria-pressed', String(!replay));
+  editTab.setAttribute('aria-pressed', String(!replay && !tuning));
   replayTab.setAttribute('aria-pressed', String(replay));
   if (replay && !initialized) { mountReplay(viewer); initialized = true; }
 }

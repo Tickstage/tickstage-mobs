@@ -39,11 +39,12 @@ final class Captures implements AutoCloseable {
             Player target = state.target() == null ? null : Bukkit.getPlayer(state.target());
             Location point = Actor.eligible(target) && target.getWorld() == at.getWorld()
                     && actor.mob.hasLineOfSight(target) ? target.getLocation() : null;
-            String trace = actor.trace();
+            String trace = actor.trace(now);
             recording.add(now, at.getX(), at.getY(), at.getZ(), state.health(), state.state(),
                     state.phase(), state.action(), actor.cadence.tier().name(),
                     state.target() == null ? null : state.target().toString(),
-                    point == null ? null : point.getX(), point == null ? null : point.getZ(),
+                    point == null ? null : point.getX(), point == null ? null : point.getY(),
+                    point == null ? null : point.getZ(), actor.routine(),
                     trace.substring(0, Math.min(8192, trace.length())));
             if (recording.full()) stop(actor.id());
         } catch (RuntimeException failure) {

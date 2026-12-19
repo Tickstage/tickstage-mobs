@@ -100,3 +100,9 @@ ModelEngine 使用本地 R4.0.9.17 及匹配的资源包。该版启动时因未
 ### 可选服务
 
 Paper 1.21.11 加载 WorldEdit 7.4.0 和 WorldGuard 7.0.15。设置全局 mob-spawning deny 后拒绝生成，允许生成且 mob-damage deny 时无目标，切换 allow 后同一实例追击。测试完成移除两个标志。Vault 1.7.3 连接测试 Economy，单次击杀记录一笔 5.0。独立测试插件通过服务注册把生命从 40 改为 80，拒绝指定坐标，发放 2 个绿宝石，另有表内 1 张纸。缺失属性服务时拒绝生成。未验证正式经济账本或 ItemsAdder 实服物品。
+
+### Studio 和临时调参
+
+卸下可选插件后启动 Paper 1.21.11。实服录制第 11 tick 使用近战，临时设置 melee 为 0 持续 80 tick，第 12–87 tick 采样的 16 次决策全部等待，第 92 tick 恢复近战。权重 11 被拒绝，手动清除后返回 none，实例消失后拒绝操作。
+
+Chrome 打开离线 Studio，添加选择器、顺序节点、开战事件和双轨编排。下载的 YAML 经 Paper validate、reload 通过，生成实例显示 source=tree、routineSteps=2。导入实服回放并操作时间轴、旋转、缩放和二维切换。核对 320、390、1440 像素宽度。未连接生产服。

@@ -17,7 +17,7 @@ public final class Recording {
 
     private record Frame(long tick, double x, double y, double z, double health,
                          String state, String phase, String action, String tier, String target,
-                         Double targetX, Double targetZ, String trace) {}
+                         Double targetX, Double targetY, Double targetZ, String routine, String trace) {}
     private record Replay(String format, String template, double maxHealth, List<Frame> frames) {}
 
     private final String template;
@@ -37,6 +37,12 @@ public final class Recording {
     public synchronized void add(long now, double x, double y, double z, double health, String state,
                                  String phase, String action, String tier, String target,
                                  Double targetX, Double targetZ, String trace) {
+        add(now, x, y, z, health, state, phase, action, tier, target, targetX, null, targetZ, null, trace);
+    }
+
+    public synchronized void add(long now, double x, double y, double z, double health, String state,
+                                 String phase, String action, String tier, String target,
+                                 Double targetX, Double targetY, Double targetZ, String routine, String trace) {
         if (frames.size() >= LIMIT || now < startTick || !Double.isFinite(x) || !Double.isFinite(y)
                 || !Double.isFinite(z) || !Double.isFinite(health)) return;
         long tick = now - startTick;
@@ -47,7 +53,8 @@ public final class Recording {
         }
         // A terminal callback can follow a decision in the same tick.
         if (!frames.isEmpty() && frames.getLast().tick == tick) frames.removeLast();
-        frames.add(new Frame(tick, x, y, z, health, state, phase, action, tier, target, targetX, targetZ, trace));
+        if (targetX == null || targetY == null || !Double.isFinite(targetY)) targetY = null;
+        frames.add(new Frame(tick, x, y, z, health, state, phase, action, tier, target, targetX, targetY, targetZ, routine, trace));
     }
 
     public synchronized int size() { return frames.size(); }

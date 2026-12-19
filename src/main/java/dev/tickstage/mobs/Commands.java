@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 final class Commands implements TabExecutor {
     private static final List<String> READ = List.of("list", "inspect", "trace", "performance", "validate");
-    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export");
+    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export", "tune");
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
@@ -30,6 +30,7 @@ final class Commands implements TabExecutor {
                     if (args.length != 2) throw new IllegalArgumentException("/tmobs " + op + " <uuid>");
                     sender.sendMessage(plugin.recording(UUID.fromString(args[1]), op.equals("record")));
                 }
+                case "tune" -> sender.sendMessage(plugin.tune(args));
                 case "performance" -> sender.sendMessage(plugin.performance());
                 case "summon" -> {
                     if (args.length != 3) throw new IllegalArgumentException("/tmobs summon <owner> <template>");
@@ -54,7 +55,7 @@ final class Commands implements TabExecutor {
                     sender.sendMessage(switch (op) {
                         case "remove" -> "removed=" + plugin.remove(id);
                         case "reset" -> "reset=" + plugin.reset(id);
-                        case "trace" -> actor.trace();
+                        case "trace" -> actor.trace(plugin.currentTick());
                         default -> actor.describe();
                     });
                 }
@@ -75,6 +76,8 @@ final class Commands implements TabExecutor {
             if (args[0].equals("spawn")) choices.addAll(plugin.templates());
             else plugin.live().forEach(actor -> choices.add(actor.id().toString()));
         }
+        if (args.length == 3 && args[0].equals("tune") && sender.hasPermission("tickstage.mobs.manage"))
+            choices.addAll(List.of("melee", "cast", "approach", "retreat", "wait", "clear"));
         return choices.stream().filter(s -> s.startsWith(args[args.length - 1])).toList();
     }
 }

@@ -36,10 +36,13 @@
         return "Score[action=" + key + ", value=" + value + ", reason=demo]";
       });
       frames.push({
-        tick, x, y: 64, z, health: tick === 200 ? 100 : tick >= 100 ? 36 : tick >= 60 ? 74 : 100,
+        tick, x, y: 64 + 2.5 * Math.sin(a*Math.PI) ** 2, z, health: tick === 200 ? 100 : tick >= 100 ? 36 : tick >= 60 ? 74 : 100,
         state: active ? "COMBAT" : tick === 200 ? "IDLE" : "RETURNING",
         phase: tick >= 100 && tick < 200 ? "pressure" : "opening", action, tier: tick === 200 ? "IDLE" : "ACTIVE",
         target: active ? "示例玩家" : null, targetX: active ? 12 + Math.sin(a * 8) : null,
+        targetY: active ? 64 : null,
+        routine: tick < 80 ? "RUNNING routineSteps=" + (tick < 50 ? 1 : 2) + " routineSkipped=0 routineReason=selected"
+          : "IDLE routineSteps=2 routineSkipped=0 routineReason=completed",
         targetZ: active ? 2 * Math.cos(a * 12) : null,
         trace: "模拟数据 · tick=" + tick + " scores=[" + (active ? scores.join(", ") : "") + "]"
       });
@@ -62,6 +65,8 @@
           || !Number.isFinite(frame.health) || frame.health < 0
           || ![frame.state, frame.phase, frame.action, frame.tier].every(text)
           || typeof frame.trace !== "string" || frame.trace.length > 8192
+          || (frame.targetY != null && !coordinate(frame.targetY))
+          || (frame.routine != null && (typeof frame.routine !== "string" || frame.routine.length > 8192))
           || (frame.target != null && !text(frame.target))
           || ((frame.targetX != null || frame.targetZ != null) &&
             !(coordinate(frame.targetX) && coordinate(frame.targetZ)))) {
@@ -119,19 +124,175 @@
 
   function bounds(frames) {
     let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    function include(x, z) {
+    let low = Infinity, high = -Infinity;
+    function include(x, z, y) {
+      if (y != null) { low = Math.min(low, y); high = Math.max(high, y); }
       left = Math.min(left, x); right = Math.max(right, x);
       top = Math.min(top, z); bottom = Math.max(bottom, z);
     }
     for (const f of frames) {
-      include(f.x, f.z);
-      if (f.targetX != null) include(f.targetX, f.targetZ);
+      include(f.x, f.z, f.y);
+      if (f.targetX != null) include(f.targetX, f.targetZ, f.targetY);
     }
-    return { x: (left + right) / 2, z: (top + bottom) / 2,
+    return { low, high, x: (left + right) / 2, z: (top + bottom) / 2,
       width: Math.max(right - left, 6), height: Math.max(bottom - top, 6) };
   }
 
-  function drawMap(canvas, frames, index, area) {
+
+  // Orthographic camera in Minecraft world coordinates. Depth orders the cuboid faces;
+  // the grid is the lowest observed elevation, not a reconstruction of world terrain.
+  function drawScene(ctx, w, h, frames, index, area, camera) {
+    const f = frames[index], ground = area.low;
+    const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
+    const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+    const middle = (area.high + ground) / 2 + 1;
+    const width = area.width * Math.abs(cy) + area.height * Math.abs(sy);
+    const depth = area.width * Math.abs(sy) + area.height * Math.abs(cy);
+    const scale = Math.min((w - 74) / width, (h - 100) / (depth * sp + (area.high - ground + 2) * cp), 54)
+        * camera.zoom;
+    // Zoom towards the actor, so zooming in never pushes it out of the viewport.
+    const focus = camera.follow ? 1 : Math.max(0, 1 - 1 / camera.zoom);
+    const centerX = area.x + (f.x - area.x) * focus;
+    const centerY = middle + (f.y + 1 - middle) * focus;
+    const centerZ = area.z + (f.z - area.z) * focus;
+
+    function project(x, y, z) {
+      x -= centerX; y -= centerY; z -= centerZ;
+      const forward = x * sy + z * cy;
+      return [w * .5 + (x * cy - z * sy) * scale,
+        h * .52 + (forward * sp - y * cp) * scale, forward * cp + y * sp];
+    }
+    function line(a, b, color, weight = 1) {
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      ctx.strokeStyle = color; ctx.lineWidth = weight; ctx.stroke();
+    }
+    function ring(p, r, color, fill) {
+      ctx.beginPath(); ctx.ellipse(p[0], p[1], r, r * sp, 0, 0, Math.PI * 2);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      ctx.lineWidth = 1.5; ctx.strokeStyle = color; ctx.stroke();
+    }
+    const sky = ctx.createLinearGradient(0,0,0,h);
+    sky.addColorStop(0,"#10191f"); sky.addColorStop(1,"#15272d");
+    ctx.fillStyle = sky; ctx.fillRect(0,0,w,h);
+    const unit = 2 ** Math.ceil(Math.log2(21 / scale));
+    const reach = (w + h / sp) / scale;
+    const rows = Math.ceil(reach / unit);
+    const ax = Math.round(centerX / unit), az = Math.round(centerZ / unit);
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (let k = -rows; k <= rows; k++) {
+      const x = (ax + k) * unit, z = (az + k) * unit;
+      line(project(x, ground, centerZ - reach), project(x, ground, centerZ + reach),
+        (ax + k) % 5 ? "#203238" : "#2c454a");
+      line(project(centerX - reach, ground, z), project(centerX + reach, ground, z),
+        (az + k) % 5 ? "#203238" : "#2c454a");
+    }
+    function trail(start, end, tint, floor, thickness) {
+      ctx.beginPath();
+      for (let i = start; i <= end; i++) {
+        const p = frames[i];
+        const [x, y] = project(p.x, floor ? ground : p.y + .03, p.z);
+        ctx.lineTo(x,y);
+      }
+      ctx.lineWidth = thickness; ctx.strokeStyle = tint; ctx.stroke();
+    }
+    if (area.high !== ground) {
+      trail(0, frames.length - 1, "#0c121658", true, 4);
+      const stride = Math.ceil(frames.length / 24);
+      for (let i = 0; i < frames.length; i += stride) {
+        const p = frames[i];
+        line(project(p.x, ground, p.z), project(p.x, p.y, p.z), "#66e3c438");
+      }
+    }
+    ctx.setLineDash([5,5]); trail(index, frames.length - 1, "#799097", false, 1.8);
+    ctx.setLineDash([]); trail(0, index, "#66e3c433", false, 7); trail(0, index, "#66e3c4", false, 2.7);
+
+    const pos = project(f.x, f.y, f.z), foot = project(f.x, ground, f.z);
+    const targetY = f.targetY ?? ground;
+    const target = f.targetX == null ? null : project(f.targetX, targetY, f.targetZ);
+    const size = Math.max(12, Math.min(55, scale));
+    if (target) {
+      ctx.setLineDash([4,5]);
+      line(pos, target, "#ffd89a99", 1.5);
+      ctx.setLineDash([]);
+      ring(target, size * .75, "#ffc685", "#ffc68519");
+    }
+    line(foot, pos, "#66e3c4");
+    ring(foot, size * .8, "#66e3c4aa", "#091516aa");
+    ring(pos, size * .66, "#66e3c4", "#66e3c424");
+
+    // Local +Z faces the target, or the travel direction when the target is lost.
+    const next = frames[index+1] ?? f, prev = frames[index-1] ?? f;
+    const heading = target ? Math.atan2(f.targetX - f.x, f.targetZ - f.z)
+      : Math.atan2(next.x - prev.x, next.z - prev.z);
+    const faces = [];
+    function actor(center, angle, enemy) {
+      const side = Math.sin(angle - camera.yaw), front = Math.cos(angle - camera.yaw);
+      function vertex(x, y, z) {
+        const depth = -x * side + z * front;
+        return [center[0] + (x * front + z * side) * size,
+          center[1] + (depth * sp - y * cp) * size, center[2] * scale + (depth * cp + y * sp) * size];
+      }
+      function box(x, y, z, dx, dy, dz, palette) {
+        const points = [];
+        for (let n = 0; n < 8; n++) {
+          points.push(vertex(x + (n & 1 ? dx : -dx) / 2, y + (n & 2 ? dy : -dy) / 2,
+            z + (n & 4 ? dz : -dz) / 2));
+        }
+        function face(ids, color) {
+          const corners = ids.map(i => points[i]);
+          faces.push({ corners, color, depth: corners.reduce((a,p) => a + p[2], 0) / 4 });
+        }
+        face([2,3,7,6], palette[0]);
+        face(side < 0 ? [1,3,7,5] : [0,2,6,4], palette[2]);
+        face(front > 0 ? [4,5,7,6] : [0,1,3,2], palette[1]);
+      }
+      const coat = enemy ? ["#ffdda9","#e59f5e","#a05a34"] : ["#adffed","#54d5b9","#259381"];
+      const dark = enemy ? ["#967657","#73543e","#503c31"] : ["#597c81","#39515f","#253442"];
+      const swing = !enemy && ["APPROACH","RETURN_HOME","RETREAT"].includes(f.action)
+        ? Math.sin(f.tick * .55) * .16 : 0;
+      for (const sign of [-1,1]) {
+        box(.14 * sign, .34, sign * swing, .25,.68,.31, dark);
+        const raised = !enemy && (f.action === "CAST" || (f.action === "MELEE" && sign === 1));
+        if (raised) box(.4 * sign, 1.19, .29, .24,.24,.76, coat);
+        else box(.4 * sign, 1, -sign * swing, .24,.68,.32, coat);
+      }
+      box(0, 1.02, 0, .52,.7,.34, coat);
+      box(0, .77, 0, .54,.12,.36, dark);
+      box(0, 1.68, 0, .65,.62,.65, coat);
+      if (front > 0) {
+        for (const sign of [-1,1]) box(sign * .15, 1.7, .334, .105,.095,.02, dark);
+      }
+    }
+    if (target) actor(target, heading + Math.PI, true);
+    actor(pos, heading, false);
+    faces.sort((a,b) => a.depth - b.depth);
+    for (const {corners, color} of faces) {
+      ctx.beginPath();
+      for (const p of corners) ctx.lineTo(p[0], p[1]);
+      ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+      ctx.strokeStyle = "#0d191d45"; ctx.lineWidth = .6; ctx.stroke();
+    }
+    const labelY = p => Math.max(5, Math.min(h - 28, p[1] - size * (2 * cp + .45 * sp) - 30));
+    function label(p, text, color, vertical) {
+      ctx.font = "600 12px system-ui, sans-serif";
+      const length = Math.min(ctx.measureText(text).width + 20, w - 12);
+      const x = Math.max(6, Math.min(w - length - 6, p[0] - length / 2));
+      ctx.beginPath(); ctx.roundRect(x, vertical, length, 23, 6);
+      ctx.fillStyle = "#0c181df2"; ctx.fill(); ctx.strokeStyle = color; ctx.stroke();
+      ctx.fillStyle = color; ctx.fillText(text, x+10, vertical+16, length-16);
+    }
+    const y = labelY(pos);
+    if (target) {
+      const overlap = Math.abs(pos[0]-target[0]) < 104 && Math.abs(y - labelY(target)) < 26;
+      if (target[0] >= 0 && target[0] <= w && target[1] >= 0 && target[1] <= h + size)
+        label(target, f.targetY == null ? "目标 · 投影" : "目标", "#ffc685",
+          overlap ? (y > 31 ? y-27 : y+27) : labelY(target));
+    }
+    label(pos, "怪物 · " + nameOf(actions, f.action), "#66e3c4", y);
+    ctx.fillStyle = "#a4b8bd"; ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText("网格 " + unit + " 格   ·   基准 Y " + number(ground), 12, h - 12);
+  }
+  function drawMap(canvas, frames, index, area, camera) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (w < 90 || h < 90) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -142,6 +303,7 @@
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    if (camera.spatial) return drawScene(ctx, w, h, frames, index, area, camera);
     const scale = Math.min((w - 76) / area.width, (h - 76) / area.height);
     const px = x => w / 2 + (x - area.x) * scale;
     const pz = z => h / 2 + (z - area.z) * scale;
@@ -203,13 +365,103 @@
 
     const canvas = el("canvas", "map");
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "怪物位置及目标的水平俯视图");
+
+    const camera = { spatial: true };
+    const hint = el("span", "hint", "拖动旋转 · 滚轮缩放");
+    const zoomValue = el("span", "zoom-readout");
+    const zoomOut = button("−", "zoom-out", () => zoom(camera.zoom / 1.25));
+    const zoomIn = button("+", "zoom-in", () => zoom(camera.zoom * 1.25));
+    zoomOut.setAttribute("aria-label", "缩小");
+    zoomIn.setAttribute("aria-label", "放大");
+    const follow = button("跟随", "follow", () => { camera.follow = !camera.follow; redraw(); });
+    const reset = button("复位", "reset", resetCamera);
+    const controls = div("camera", hint, zoomOut, zoomValue, zoomIn, follow, reset);
+    const view3 = button("3D 轨迹", "view3d", () => changeView(true));
+    const view2 = button("2D 俯视", "view2d", () => changeView(false));
     const pos = el("span", "pos"), distance = el("span", "distance");
     const map = div("panel",
-      div("map-head", el("strong", "", "俯视轨迹"),
+      div("map-head", div("views", view3, view2),
         div("legend", el("span", "", "● 怪物"), el("span", "", "◇ 目标"), el("span", "", "┄ 后续轨迹"))),
-      canvas, div("map-foot", pos, distance));
-
+      canvas, controls, div("map-foot", pos, distance));
+    map.classList.add("tsr-stage");
+    const pointers = new Map();
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    function redraw() {
+      zoomValue.textContent = Math.round(camera.zoom * 100) + "%";
+      follow.setAttribute("aria-pressed", String(camera.follow));
+      zoomIn.disabled = camera.zoom >= 6;
+      zoomOut.disabled = camera.zoom <= .5;
+      if (!data || index < 0) return;
+      drawMap(canvas, data.frames, index, area, camera);
+      const f = data.frames[index];
+      const spatial = camera.spatial && f.targetY != null;
+      distance.textContent = f.targetX == null ? "无目标坐标" :
+        (spatial ? "三维距离 " : "水平距离 ") +
+          number(Math.hypot(f.targetX - f.x, f.targetZ - f.z, spatial ? f.targetY - f.y : 0)) + " 格";
+    }
+    function changeView(spatial) {
+      pointers.clear();
+      camera.spatial = spatial;
+      controls.hidden = !spatial;
+      canvas.tabIndex = spatial ? 0 : -1;
+      canvas.classList.toggle("tsr-interactive", spatial);
+      canvas.setAttribute("aria-label", spatial ? "三维轨迹，使用方向键旋转，加减号缩放，Home 键复位" : "怪物位置及目标的水平俯视图");
+      view3.setAttribute("aria-pressed", String(spatial));
+      view2.setAttribute("aria-pressed", String(!spatial));
+      redraw();
+    }
+    function resetCamera() {
+      Object.assign(camera, { yaw: .6, pitch: .54, zoom: 1, follow: false });
+      changeView(camera.spatial);
+    }
+    function zoom(value) {
+      camera.zoom = clamp(value, .5, 6);
+      redraw();
+    }
+    function rotate(dx, dy) {
+      camera.yaw += dx;
+      camera.pitch = clamp(camera.pitch + dy, .17, 1.43);
+      redraw();
+    }
+    canvas.addEventListener("pointerdown", e => {
+      if (!camera.spatial || e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e);
+    });
+    function pinch() {
+      const [a,b] = pointers.values();
+      return Math.max(1, Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY));
+    }
+    canvas.addEventListener("pointermove", e => {
+      const before = pointers.get(e.pointerId);
+      if (!before) return;
+      const dist = pointers.size === 2 ? pinch() : 0;
+      pointers.set(e.pointerId, e);
+      if (dist) zoom(camera.zoom * pinch() / dist);
+      else if (pointers.size === 1) rotate((e.clientX-before.clientX) * .01, (e.clientY-before.clientY) * .008);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+      canvas.addEventListener(type, e => pointers.delete(e.pointerId));
+    canvas.addEventListener("wheel", e => {
+      if (!camera.spatial || e.ctrlKey) return;
+      e.preventDefault();
+      const delta = e.deltaY * (e.deltaMode ? 20 : 1);
+      zoom(camera.zoom * Math.exp(-delta * .0015));
+    }, { passive: false });
+    canvas.addEventListener("keydown", e => {
+      if (!camera.spatial) return;
+      switch (e.key) {
+        case "ArrowLeft": rotate(-.12, 0); break;
+        case "ArrowRight": rotate(.12, 0); break;
+        case "ArrowUp": rotate(0, -.1); break;
+        case "ArrowDown": rotate(0, .1); break;
+        case "+": case "=": zoom(camera.zoom * 1.25); break;
+        case "-": zoom(camera.zoom / 1.25); break;
+        case "Home": resetCamera(); break;
+        default: return;
+      }
+      e.preventDefault();
+    });
     const health = el("strong"), hpBar = el("i");
     const action = el("strong", "action"), state = el("span", "muted");
     const phase = el("b"), tier = el("b"), target = el("b"), scores = el("div", "scores");
@@ -217,11 +469,12 @@
       div("stat", el("span", "", "阶段"), phase),
       div("stat", el("span", "", "调度"), tier),
       div("stat", el("span", "", "目标"), target));
+    const routine = el("div", "routine");
     const inspector = div("panel",
       div("inspector",
         div("split", action, state),
         div("split", el("span", "muted", "生命值"), health),
-        div("hp", hpBar), frameStats,
+        div("hp", hpBar), frameStats, routine,
         el("strong", "score-head", "AI 候选评分"), scores));
 
     const scrub = el("input", "scrub");
@@ -252,10 +505,19 @@
 
     function refresh() {
       const f = data.frames[index];
-      drawMap(canvas, data.frames, index, area);
+      redraw();
       pos.textContent = "X " + number(f.x) + "   Y " + number(f.y) + "   Z " + number(f.z);
-      distance.textContent = f.targetX == null ? "无目标坐标" :
-        "水平距离 " + number(Math.hypot(f.targetX - f.x, f.targetZ - f.z)) + " 格";
+      const status = f.routine || f.trace.match(/\broutine=([A-Z]+(?: routine\w+=\S+)*)/)?.[1];
+      routine.hidden = !status;
+      if (status) {
+        const running = status.includes("RUNNING");
+        const steps = status.match(/\broutineSteps=(\d+)/)?.[1];
+        const skipped = status.match(/\broutineSkipped=(\d+)/)?.[1];
+        routine.title = status;
+        routine.classList.toggle("tsr-running", running);
+        routine.textContent = "编排 " + (running ? "进行中" : "空闲")
+            + (steps ? " · 已执行 " + steps + " 步" : "") + (skipped ? " · 跳过 " + skipped + " 步" : "");
+      }
       action.textContent = nameOf(actions, f.action);
       state.textContent = nameOf(states, f.state);
       phase.textContent = phase.title = f.phase;
@@ -322,6 +584,8 @@
         if (previous && previous.phase !== f.phase) label.push("阶段 " + f.phase);
         if (previous && previous.state !== f.state) label.push(nameOf(states, f.state));
         if (previous && previous.target !== f.target) label.push(f.target ? "切换目标" : "失去目标");
+        if (previous && f.routine && previous.routine?.includes("RUNNING") !== f.routine.includes("RUNNING"))
+          label.push(f.routine.includes("RUNNING") ? "进入编排" : "退出编排");
         if (previous && previous.health !== f.health) {
           const delta = f.health - previous.health;
           label.push((delta > 0 ? "+" : "") + number(delta) + " HP");
@@ -342,6 +606,8 @@
       pause();
       data = valid;
       area = bounds(data.frames);
+      index = -1;
+      resetCamera();
       source.textContent = label;
       source.classList.toggle("tsr-demo", simulated);
       template.textContent = data.template;
@@ -349,7 +615,6 @@
       scrub.min = String(firstTick()); scrub.max = String(lastTick());
       scrub.disabled = play.disabled = firstTick() === lastTick();
       updateEvents();
-      index = -1;
       renderAt(firstTick(), 0);
     }
     function demo() {
@@ -375,9 +640,7 @@
         if (request === id) error.textContent = e instanceof SyntaxError ? "文件不是有效的 JSON" : "无法载入。" + e.message;
       }
     });
-    const observer = new ResizeObserver(() => {
-      if (data) drawMap(canvas, data.frames, index, area);
-    });
+    const observer = new ResizeObserver(redraw);
     observer.observe(canvas);
     const destroy = () => { request++; pause(); observer.disconnect(); instances.delete(root); };
     instances.set(root, destroy);

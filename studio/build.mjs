@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url';
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const sdk = stripTypeScriptTypes(read('../sdk/index.ts')).replace(/^export function /gm, 'function ');
 const html = read('shell.html')
-    .replace('/*STYLES*/', () => read('editor.css') + '\n' + read('replay.css'))
+    .replace('/*STYLES*/', () => read('editor.css') + '\n' + read('replay.css') + '\n' + read('tuning.css'))
     .replace('/*COMPONENTS*/', () => [
         '(() => {', sdk, 'Object.assign(window, {defineMobs, mobsYaml});})();',
         'window.demoReplay=' + JSON.stringify(JSON.parse(read('sample.json'))) + ';',
-        read('editor.js'), read('replay.js')
+        read('editor.js'), read('replay.js'), read('tuning.js')
     ].join('\n').replace(/<\/script/gi, '<\\/script'));
 mkdirSync(new URL('../target/', import.meta.url), {recursive: true});
 const dest = new URL('../target/Mobs-Studio.html', import.meta.url);

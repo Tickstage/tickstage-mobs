@@ -202,6 +202,149 @@ function mountEditor(root) {
     parent.append(grid);
     return grid;
   }
+  const treeHistory = new WeakMap();
+  const treeEvents = Object.fromEntries(Object.entries(events).filter(([key]) => key !== "pulse"));
+  const nodeKinds = { selector: "选择器", sequence: "序列", action: "动作", routine: "并行编排" };
+  const guardKinds = { condition: "条件", event: "事件" };
+
+  function behaviorEditor(mob) {
+    const count = node => 1 + (node.selector ?? node.sequence ?? []).reduce((sum, child) => sum + count(child), 0);
+    const total = mob.behavior ? count(mob.behavior) : 0;
+    const panel = section("behavior", "行为树", total ? total + " / 64 节点" : (mob.extends ? "继承" : "可选"));
+    const history = treeHistory.get(mob) ?? [];
+    treeHistory.set(mob, history);
+    function change(edit) {
+      history.push(mob.behavior ? JSON.stringify(mob.behavior) : null);
+      if (history.length > 12) history.shift();
+      edit();
+      render();
+    }
+    function command(label, edit, disabled = false, cls = "button") {
+      const control = button(label, () => change(edit), cls);
+      control.disabled = disabled;
+      return control;
+    }
+    function order(items, index, label, end = items.length, min = 1) {
+      const controls = el("div", "order");
+      function move(to) {
+        [items[to], items[index]] = [items[index], items[to]];
+      }
+      for (const [direction, step] of [["上移", -1], ["下移", 1]]) {
+        const to = index + step;
+        const item = command(direction, () => move(to), to < 0 || to >= end, "compact");
+        item.title = direction + label;
+        controls.append(item);
+      }
+      controls.append(command("删除" + label, () => items.splice(index, 1), end <= min, "minor"));
+      return controls;
+    }
+    const newTrack = () => ({ steps: [{ action: "wait", delayTicks: 0 }] });
+
+    function routineEditor(box, routine) {
+      field(box, "受伤打断", "interruptOnDamage", routine.interruptOnDamage,
+        { "": "默认开启", true: "开启", false: "关闭" }, value => {
+          if (value === "") delete routine.interruptOnDamage;
+          else routine.interruptOnDamage = value === "true";
+        });
+      routine.parallel.forEach((track, i) => {
+        const trackBox = el("div", "track");
+        trackBox.dataset.track = i;
+        const title = el("div", "row");
+        title.append(el("strong", "", "轨道 " + (i + 1)), order(routine.parallel, i, "轨道"));
+        trackBox.append(title);
+        bind(trackBox, track, "repeat", "重复次数", "number", "默认 1，最多 16");
+        track.steps.forEach((step, j) => {
+          const line = el("div", "step");
+          line.dataset.step = j;
+          const fields = group(line);
+          bind(fields, step, "action", "步骤 " + (j + 1), weightLabels);
+          bind(fields, step, "delayTicks", "延迟刻数", "number", "默认 0");
+          line.append(order(track.steps, j, "步骤"));
+          trackBox.append(line);
+        });
+        trackBox.append(command("添加步骤", () => track.steps.push({ action: "wait" }), track.steps.length >= 16));
+        box.append(trackBox);
+      });
+      box.append(command("添加轨道", () => routine.parallel.push(newTrack()), routine.parallel.length >= 4));
+    }
+
+    function draw(parent, node, replace, path, depth, controls, isGuard = false) {
+      const kind = Object.keys(node)[0];
+      const box = el("div", "node");
+      box.dataset.node = path;
+      box.dataset.kind = kind;
+      const title = el("div", "row");
+      const type = el("select", "control");
+      type.dataset.field = "nodeType";
+      type.setAttribute("aria-label", "节点类型 " + path);
+      const choices = isGuard ? guardKinds : nodeKinds;
+      optionList(type, choices, kind);
+      for (const option of type.options) {
+        if (option.value === kind) continue;
+        const wraps = option.value === "selector" || option.value === "sequence";
+        if (wraps && (depth >= 8 || total - count(node) + 2 > 64)) option.disabled = true;
+      }
+      type.addEventListener("change", () => change(() => {
+        // Wrap existing leaves when turning them into a branch.
+        const child = kind === "action" || kind === "routine" ? node : { action: "melee" };
+        switch (type.value) {
+          case "selector": replace({ selector: [child] }); break;
+          case "sequence": replace({ sequence: [child] }); break;
+          case "routine": replace({ routine: { parallel: [newTrack()] } }); break;
+          case "condition": replace({ condition: { field: "health", op: "le", value: 0.5 } }); break;
+          case "event": replace({ event: "engage" }); break;
+          case "action": replace({ action: "melee" }); break;
+        }
+      }));
+      title.append(el("span", "node-index", path === "root" ? "根" : path.slice(5).split(".").map(n => +n + 1).join(".")), type);
+      if (controls) title.append(controls);
+      box.append(title);
+      if (kind === "action") bind(box, node, "action", "执行动作", weightLabels);
+      if (kind === "event") bind(box, node, "event", "触发事件", treeEvents);
+      if (kind === "condition") {
+        bind(box, node.condition, "field", "读取字段", "text", "health 或 combat.hits", true);
+        const fields = group(box);
+        bind(fields, node.condition, "op", "比较", comparisons);
+        bind(fields, node.condition, "value", "数值", "number", "", true);
+      }
+      if (kind === "routine") routineEditor(box, node.routine);
+      if (kind === "selector" || kind === "sequence") {
+        const children = node[kind];
+        const sequence = kind === "sequence";
+        const end = children.length - (sequence ? 1 : 0);
+        const full = total >= 64 || depth >= 8;
+        const add = el("div", "order");
+        if (sequence) {
+          add.append(command("添加条件", () => children.splice(end, 0,
+            { condition: { field: "health", op: "le", value: 0.5 } }), full));
+          add.append(command("添加事件", () => children.splice(end, 0, { event: "engage" }), full));
+        } else {
+          add.append(command("添加分支", () => children.push({ action: "melee" }), full));
+        }
+        box.append(add);
+        children.forEach((child, i) => {
+          const tools = i < end ? order(children, i, sequence ? "前置" : "分支", end, sequence ? 0 : 1) : null;
+          draw(box, child, value => { children[i] = value; }, path + "." + i, depth + 1, tools, sequence && i < end);
+        });
+      }
+      parent.append(box);
+    }
+
+    const bar = el("div", "row");
+    if (mob.behavior) bar.append(command("移除行为树", () => delete mob.behavior, false, "minor"));
+    else bar.append(command("添加行为树", () => { mob.behavior = { selector: [{ action: "melee" }] }; }, false, "primary"));
+    if (history.length) bar.append(button("撤销结构修改", () => {
+      const previous = history.pop();
+      if (previous === null) delete mob.behavior;
+      else mob.behavior = JSON.parse(previous);
+      render();
+    }));
+    panel.append(bar);
+    if (!mob.behavior) return;
+    panel.append(el("p", "hint", "选择器按顺序尝试分支。序列先检查条件和事件，再执行末项。更换节点类型会替换该子树。"));
+    draw(panel, mob.behavior, node => { mob.behavior = node; }, "root", 1);
+  }
+
   function render() {
     for (const item of form.querySelectorAll("details")) {
       if (item.open) expanded.add(item.dataset.section);
@@ -283,6 +426,7 @@ function mountEditor(root) {
         } else if (mob.weights) delete mob.weights[key];
       }, "默认 1");
     }
+    behaviorEditor(mob);
     const rules = section("rules", "事件规则", String(mob.rules?.length ?? 0) + " 条");
     (mob.rules ?? []).forEach((rule, index) => {
       const entry = el("div", "rule");

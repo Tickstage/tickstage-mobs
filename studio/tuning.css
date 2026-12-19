@@ -1,0 +1,13 @@
+.tune-panel{max-width:770px;padding:clamp(16px,4vw,36px);margin:auto;border:1px solid #32454b;background:#151e23;border-radius:14px}
+.tune-panel h2{margin:0;font-size:22px}
+.tune-panel p,.tune-panel span{color:#9fb6b4;font-size:13px}
+.tune-panel label{display:grid;gap:6px;margin-top:18px;color:#c7d9d6}
+.tune-panel :is(input,select,textarea){min-width:0;width:100%;padding:10px;border:1px solid #395055;border-radius:7px;background:#101519;color:#eff}
+.tune-panel textarea{font:14px/1.6 ui-monospace,monospace;color:#75e3c5;resize:vertical}
+.tune-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:0 14px}
+.tune-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:20px 0 0}
+.tune-actions button{border:1px solid #395055;padding:8px 13px;border-radius:7px;color:#dfeeee;background:#203036;cursor:pointer}
+.tune-actions [aria-pressed=true]{background:#1c3735;border-color:#45ab97;color:#66e3c4}
+#tuneCopy{background:#66e3c4;color:#102929;font-weight:650}
+#tuneCopy:disabled{opacity:.45;cursor:default}
+@media(max-width:470px){.ms-nav button{font-size:13px;padding:7px 9px}}

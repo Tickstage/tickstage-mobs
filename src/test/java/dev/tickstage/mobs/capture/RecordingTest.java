@@ -36,13 +36,22 @@ class RecordingTest {
         assertEquals(0, frames.get(0).getAsJsonObject().get("tick").getAsLong());
         var second = frames.get(1).getAsJsonObject();
         assertEquals(Set.of("tick","x","y","z","health","state","phase","action","tier","target",
-                "targetX","targetZ","trace"), second.keySet());
+                "targetX","targetY","targetZ","routine","trace"), second.keySet());
         assertEquals(18, second.get("tick").getAsLong());
         assertEquals("ACTIVE", second.get("tier").getAsString());
         assertEquals(5.25, second.get("targetX").getAsDouble());
         assertEquals(-.5, second.get("targetZ").getAsDouble());
         assertEquals(TRACE, second.get("trace").getAsString());
         assertFalse(recording.json().contains("</script>"));
+    }
+
+    @Test void recordsTargetHeightAndRoutineWithoutLeakingHiddenHeight() {
+        recording.add(50, 0, 1, 2, 80, "COMBAT", "one", "WAIT", "ACTIVE", "p", 3d, 5d, 7d, "RUNNING", "");
+        recording.add(51, 0, 1, 2, 80, "COMBAT", "one", "WAIT", "ACTIVE", "p", null, 5d, null, "IDLE", "");
+        var frames = parsed().getAsJsonArray("frames");
+        assertEquals(5, frames.get(0).getAsJsonObject().get("targetY").getAsDouble());
+        assertEquals("RUNNING", frames.get(0).getAsJsonObject().get("routine").getAsString());
+        assertTrue(frames.get(1).getAsJsonObject().get("targetY").isJsonNull());
     }
 
     @Test void missingTargetAndInvalidCoordinatesHaveExplicitNulls() {

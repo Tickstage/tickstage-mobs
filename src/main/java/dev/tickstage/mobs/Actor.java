@@ -1,6 +1,7 @@
 package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.ai.Brain;
+import dev.tickstage.mobs.ai.LiveTuning;
 import dev.tickstage.mobs.ai.PhaseMachine;
 import dev.tickstage.mobs.ai.SkillPlanner;
 import dev.tickstage.mobs.ai.SquadBoard;
@@ -122,8 +123,12 @@ final class Actor {
         return values;
     }
 
-    String trace() {
-        return describe() + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
+    final LiveTuning tuning = new LiveTuning();
+
+    String routine() { return reaction.routine(); }
+
+    String trace(long tick) {
+        return describe() + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
                 + navigation.trace() + " attacks=" + attacks + " casts=" + casts
                 + " lastAttempt=" + lastAttempt + " releases=" + releases + " lastRelease=" + lastRelease
@@ -242,8 +247,9 @@ final class Actor {
                     at.getX(), at.getY(), at.getZ(), squad.radius(), visibleTargets);
         }
         UUID previousTarget = brain.target();
-        last = brain.step(tick, at.distance(home), observed, policy, current.weights(), seen -> {
-            if (ticket != null || tick < nextCast || current.skills().isEmpty() || current.weights().cast() == 0)
+        var weights = tuning.apply(current.weights(), tick);
+        last = brain.step(tick, at.distance(home), observed, policy, weights, seen -> {
+            if (ticket != null || tick < nextCast || current.skills().isEmpty() || weights.cast() == 0)
                 return false;
             selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / traits.maxHealth()),
                     current.skills(), skill -> skills.cooldownRemaining(id(), skill));
@@ -350,7 +356,7 @@ final class Actor {
         mob.lookAt(target, 90, 60);
         double distance = at.distance(lastSeen);
         double radius = spec.movement().strafeRadius();
-        boolean orbit = radius > 0 && range > 0 && current.weights().cast() > 0
+        boolean orbit = radius > 0 && range > 0 && weights.cast() > 0
                 && distance <= Math.min(range, radius + 3) && distance >= spec.keepDistance();
         if (last.action() == Brain.Action.RETREAT || (orbit && (last.action() == Brain.Action.WAIT
                 || last.action() == Brain.Action.APPROACH))) {

@@ -76,6 +76,8 @@ final class Reaction {
         pending.clear();
     }
 
+    String routine() { return runner.summary(); }
+
     String trace() {
         return " source=" + reason + " treeMatches=" + matches + " lastTree=" + lastMatch + runner.trace() + (rules == null ? "" : rules.trace());
     }

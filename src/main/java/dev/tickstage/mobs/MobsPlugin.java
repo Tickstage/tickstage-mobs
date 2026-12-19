@@ -339,6 +339,20 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         return Optional.ofNullable(actors.get(id)).map(Actor::snapshot);
     }
 
+    long currentTick() { return tick; }
+
+    String tune(String[] args) {
+        if (args.length < 2 || args.length > 5 || (args.length == 3 && !"clear".equals(args[2])))
+            throw new IllegalArgumentException("/tmobs tune <uuid> [clear | <action> <weight> [ticks]]");
+        var actor = actors.get(UUID.fromString(args[1]));
+        if (actor == null) throw new IllegalArgumentException("Unknown instance");
+        if (args.length == 3) actor.tuning.clear();
+        if (args.length >= 4) actor.tuning.set(args[2], Double.parseDouble(args[3]), tick,
+                args.length == 5 ? Integer.parseInt(args[4]) : 600);
+        if (args.length > 2) actor.cadence.wake(tick);
+        return "tuning=" + actor.tuning.describe(tick);
+    }
+
     String recording(UUID id, boolean start) {
         if (!start) return captures.stop(id);
         Actor actor = actors.get(id);

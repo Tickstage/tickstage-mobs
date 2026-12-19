@@ -7,7 +7,7 @@ import org.bukkit.entity.Player;
 
 final class Commands implements TabExecutor {
     private static final List<String> READ = List.of("list", "inspect", "trace", "performance", "validate");
-    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload");
+    private static final List<String> WRITE = List.of("spawn", "summon", "remove", "reset", "reload", "record", "stoprecord", "export");
     private final MobsPlugin plugin;
 
     Commands(MobsPlugin plugin) { this.plugin = plugin; }
@@ -25,6 +25,11 @@ final class Commands implements TabExecutor {
                     plugin.live().forEach(actor -> sender.sendMessage(actor.describe()));
                 }
                 case "validate", "reload" -> sender.sendMessage(op + " OK " + plugin.load(op.equals("reload")));
+                case "export" -> sender.sendMessage(plugin.exportCatalog());
+                case "record", "stoprecord" -> {
+                    if (args.length != 2) throw new IllegalArgumentException("/tmobs " + op + " <uuid>");
+                    sender.sendMessage(plugin.recording(UUID.fromString(args[1]), op.equals("record")));
+                }
                 case "performance" -> sender.sendMessage(plugin.performance());
                 case "summon" -> {
                     if (args.length != 3) throw new IllegalArgumentException("/tmobs summon <owner> <template>");

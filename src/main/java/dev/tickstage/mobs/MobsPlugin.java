@@ -38,12 +38,14 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private long awarded;
     private long replacements;
     private SkillBridge skills;
+    private Captures captures;
     private long tick, decisions, peakMicros;
     private int lastBatch, peakBatch;
     private static final int LIMIT = 512;
 
     @Override public void onEnable() {
         saveResourceIfAbsent();
+        captures = new Captures(this);
         skills = new SkillBridge(getServer().getServicesManager());
         try {
             load(true);
@@ -130,6 +132,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             group.leave(actor.id());
             if (group.fight.members().isEmpty()) fights.remove(group.key, group);
         }
+        captures.finish(actor, tick);
         board.remove(actor.id());
         actor.appearance.close();
         actor.hide();
@@ -275,6 +278,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 if (!actors.containsKey(actor.id())) continue;
                 actor.schedule(tick, players);
                 actor.appearance.sample(tick);
+                captures.sample(actor, tick);
                 var now = actor.snapshot();
                 if (!old.state().equals(now.state())) {
                     if (now.state().equals("COMBAT")) notify(ENGAGE, actor);
@@ -314,6 +318,25 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     @Override public Optional<Snapshot> inspect(UUID id) {
         return Optional.ofNullable(actors.get(id)).map(Actor::snapshot);
+    }
+
+    String recording(UUID id, boolean start) {
+        if (!start) return captures.stop(id);
+        Actor actor = actors.get(id);
+        if (actor == null) throw new IllegalArgumentException("Unknown instance");
+        return captures.start(actor, tick);
+    }
+
+    String exportCatalog() throws Exception {
+        var path = getDataFolder().toPath();
+        var source = java.nio.file.Files.readString(path.resolve("mobs.yml"));
+        var yaml = new org.yaml.snakeyaml.Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(
+                new org.yaml.snakeyaml.LoaderOptions()));
+        MobCatalog.parse(source).validateItems();
+        var out = java.nio.file.Files.createTempFile(path, "catalog-", ".json");
+        java.nio.file.Files.writeString(out, new com.google.gson.GsonBuilder().setPrettyPrinting().create()
+                .toJson((Object)yaml.load(source)));
+        return "Exported " + out.getFileName();
     }
 
     Collection<Actor> live() { return List.copyOf(actors.values()); }
@@ -475,5 +498,6 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
         for (UUID id : Set.copyOf(actors.keySet())) remove(id);
         flushCleanup();
+        if (captures != null) captures.close();
     }
 }

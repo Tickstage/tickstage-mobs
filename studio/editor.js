@@ -1,0 +1,331 @@
+/* Offline editor. The SDK is the single schema and YAML serializer. */
+function mountEditor(root) {
+  const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON", "BLAZE", "GUARDIAN", "DROWNED"];
+  const events = { engage: "进入战斗", damaged: "受到伤害", phaseChange: "阶段变化",
+    targetChange: "目标变化", released: "技能释放", pulse: "可见战斗决策" };
+  const operands = { set: "赋值", add: "加上", multiply: "乘以" };
+  const comparisons = { lt: "<", le: "≤", eq: "=", ne: "≠", ge: "≥", gt: ">" };
+  const weightLabels = { melee: "近战", cast: "施法", approach: "接近", retreat: "后撤", wait: "等待" };
+  const sample = () => ({ name: "遗迹守卫", entity: "HUSK", health: 60, speed: 1, damage: 4,
+    sight: 18, reach: 2.5, weights: { melee: 1.2, approach: 1 } });
+  let catalog = { mobs: { guard: sample() } };
+  let selected = "guard";
+  let yaml = "";
+  let current = catalog;
+  let editingJson = false;
+  const expanded = new Set();
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = "tme-" + cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function button(label, click, cls = "button") {
+    const node = el("button", cls, label);
+    node.type = "button";
+    node.addEventListener("click", click);
+    return node;
+  }
+  function optionList(select, entries, value) {
+    select.replaceChildren();
+    for (const [key, name] of Object.entries(entries)) {
+      const option = el("option", "", name);
+      option.value = key;
+      select.append(option);
+    }
+    select.value = value;
+  }
+  const shell = el("div", "editor");
+  const left = el("section", "card");
+  const right = el("section", "card");
+  right.classList.add("tme-output");
+  const top = el("div", "bar");
+  const tabs = el("div", "tabs");
+  const formTab = button("表单", () => switchMode(false), "tab");
+  const jsonTab = button("JSON", () => switchMode(true), "tab");
+  tabs.append(formTab, jsonTab);
+  top.append(el("h2", "title", "模板编辑"), tabs);
+  const form = el("div", "form");
+  const jsonPanel = el("div", "json-panel");
+  const json = el("textarea", "json");
+  json.setAttribute("aria-label", "完整 JSON 配置");
+  json.spellcheck = false;
+  json.wrap = "off";
+  json.addEventListener("input", preview);
+  const file = el("input");
+  file.type = "file";
+  file.accept = ".json,application/json";
+  file.hidden = true;
+  file.addEventListener("change", async () => {
+    const source = file.files[0];
+    file.value = "";
+    if (!source) return;
+    try {
+      json.value = await source.text();
+      preview();
+    } catch (error) {
+      feedback.textContent = "读取失败 · " + error.message;
+    }
+  });
+  const jsonTools = el("div", "buttons");
+  const apply = button("应用 JSON", () => switchMode(false), "primary");
+  jsonTools.append(button("导入 JSON", () => file.click()), button("放弃修改", () => switchMode(false, true)), apply);
+  jsonPanel.append(el("p", "hint", "粘贴包含 mobs 的完整配置。应用后会保留其他模板和表单外的字段。"), json, file, jsonTools);
+  left.append(top, form, jsonPanel);
+
+  const outputBar = el("div", "bar");
+  const status = el("span", "status");
+  status.setAttribute("role", "status");
+  outputBar.append(el("h2", "title", "mobs.yml"), status);
+  const code = el("pre", "yaml");
+  code.tabIndex = 0;
+  code.setAttribute("aria-label", "YAML 预览");
+  const feedback = el("div", "feedback");
+  feedback.setAttribute("aria-live", "polite");
+  const tools = el("div", "buttons");
+  const copy = button("复制 YAML", async () => {
+    const content = yaml;
+    try {
+      await navigator.clipboard.writeText(content);
+      feedback.textContent = "YAML 已复制";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      feedback.textContent = "浏览器未授权剪贴板，已选中文本，请按 ⌘C 或 Ctrl+C";
+    }
+  });
+  function download(name, content, type) {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = el("a");
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const save = button("下载 YAML", () => download("mobs.yml", yaml, "application/yaml;charset=utf-8"), "primary");
+  const saveJson = button("导出 JSON", () => download("mobs.json", JSON.stringify(current, null, 2) + "\n", "application/json"));
+  tools.append(saveJson, copy, save);
+  right.append(outputBar, code, feedback, tools);
+  shell.append(left, right);
+  root.replaceChildren(shell);
+
+  function preview() {
+    let error = "";
+    try {
+      current = editingJson ? JSON.parse(json.value) : catalog;
+      if (!editingJson && form.querySelector("[aria-invalid=true]"))
+        throw new Error("模板 ID 已被占用，请使用其他 ID");
+      defineMobs(current);
+      yaml = mobsYaml(current);
+    } catch (e) {
+      error = e.message || String(e);
+      yaml = "";
+    }
+    for (const control of [save, saveJson, copy, apply]) control.disabled = !!error;
+    status.textContent = error ? "检查未通过" : "校验通过";
+    right.classList.toggle("tme-error", !!error);
+    feedback.textContent = error || Object.keys(current.mobs).length + " 个模板 · " + (yaml.split("\n").length - 1) + " 行";
+    code.textContent = error ? "修正配置后将恢复预览" : yaml;
+  }
+
+  function switchMode(toJson, discard = false) {
+    if (editingJson !== toJson) {
+      if (toJson) {
+        if (form.querySelector("[aria-invalid=true]")) return;
+        json.value = JSON.stringify(catalog, null, 2);
+      } else if (!discard) {
+        preview();
+        if (apply.disabled) return;
+        catalog = current;
+        if (!Object.hasOwn(catalog.mobs, selected)) selected = Object.keys(catalog.mobs)[0];
+      }
+    }
+    editingJson = toJson;
+    form.hidden = toJson;
+    jsonPanel.hidden = !toJson;
+    formTab.setAttribute("aria-pressed", String(!toJson));
+    jsonTab.setAttribute("aria-pressed", String(toJson));
+    if (toJson) preview();
+    else render();
+  }
+
+  function field(parent, label, key, value, kind, update, placeholder = "") {
+    const wrapper = el("label", "field");
+    wrapper.append(el("span", "", label));
+    const choices = typeof kind === "object";
+    const input = el(choices ? "select" : "input", "control");
+    input.dataset.field = key;
+    if (choices) optionList(input, kind, value ?? "");
+    else {
+      input.type = kind;
+      if (kind === "number") input.step = "any";
+      input.value = value ?? "";
+      input.placeholder = placeholder;
+    }
+    input.addEventListener(choices ? "change" : "input", () => {
+      update(kind === "number" ? (input.value === "" ? undefined : input.valueAsNumber) : input.value, input);
+      preview();
+    });
+    wrapper.append(input);
+    parent.append(wrapper);
+    return input;
+  }
+
+  function bind(parent, obj, key, label, kind = "number", hint = "", required = false) {
+    field(parent, label, key, obj[key], kind, value => {
+      if (value === "" || value === undefined) {
+        if (required) obj[key] = null;
+        else delete obj[key];
+      } else obj[key] = value;
+    }, hint);
+  }
+
+  function section(key, name, summary) {
+    const details = el("details", "section");
+    details.dataset.section = key;
+    details.open = expanded.has(key);
+    const summaryNode = el("summary");
+    summaryNode.append(el("span", "", name), el("small", "", summary));
+    const body = el("div", "body");
+    details.append(summaryNode, body);
+    form.append(details);
+    return body;
+  }
+  function group(parent) {
+    const grid = el("div", "grid");
+    parent.append(grid);
+    return grid;
+  }
+  function render() {
+    for (const item of form.querySelectorAll("details")) {
+      if (item.open) expanded.add(item.dataset.section);
+      else expanded.delete(item.dataset.section);
+    }
+    form.replaceChildren();
+    const mob = catalog.mobs[selected];
+    const toolbar = el("div", "chooser");
+    const pick = el("select", "control");
+    pick.setAttribute("aria-label", "选择模板");
+    const refreshOptions = () => optionList(pick, Object.fromEntries(Object.keys(catalog.mobs).map(k => [k, k])), selected);
+    refreshOptions();
+    pick.addEventListener("change", () => { selected = pick.value; render(); });
+    toolbar.append(pick, button("新增模板", () => {
+      let i = 1;
+      while (Object.hasOwn(catalog.mobs, "mob_" + i)) i++;
+      selected = "mob_" + i;
+      catalog.mobs[selected] = sample();
+      render();
+    }));
+    form.append(toolbar);
+    const base = group(form);
+    field(base, "模板 ID", "id", selected, "text", (value, input) => {
+      const conflict = value !== selected && Object.hasOwn(catalog.mobs, value);
+      input.setAttribute("aria-invalid", String(conflict));
+      if (conflict) return;
+      const prior = selected;
+      catalog.mobs = Object.fromEntries(Object.entries(catalog.mobs).map(([k, v]) => [k === prior ? value : k, v]));
+      for (const entry of Object.values(catalog.mobs)) if (entry.extends === prior) entry.extends = value;
+      for (const map of [catalog.spawns, catalog.natural]) {
+        for (const rule of Object.values(map ?? {})) if (rule.mob === prior) rule.mob = value;
+      }
+      selected = value;
+      refreshOptions();
+    });
+    bind(base, mob, "name", "显示名称", "text", mob.extends ? "继承" : selected);
+    const choices = Object.fromEntries(entities.map(id => [id, id]));
+    if (mob.extends) choices[""] = "继承";
+    field(base, "实体", "entity", mob.entity, choices, value => {
+      if (!value) delete mob.entity;
+      else {
+        mob.entity = value;
+        if (value === "BLAZE" || value === "DROWNED" || value === "GUARDIAN") {
+          mob.movement ??= {};
+          mob.movement.mode = value === "BLAZE" ? "fly" : "swim";
+        } else if (mob.movement?.mode === "swim") mob.movement.mode = "ground";
+      }
+    });
+    for (const [key, label, hint] of [
+      ["health", "生命", 20], ["speed", "速度倍率", 1], ["damage", "伤害", 4],
+      ["sight", "警戒距离", 18], ["reach", "近战距离", 2.5],
+    ]) bind(base, mob, key, label, "number", mob.extends ? "继承" : "默认 " + hint);
+    if (mob.extends) form.append(el("p", "hint", "继承自 " + mob.extends + "，嵌套字段整段覆盖。"));
+
+    const boss = section("boss", "首领参数", mob.boss ? "已配置" : "可选");
+    const bossGrid = group(boss);
+    field(bossGrid, "首领血条", "bossBar", mob.bossBar, { "": "默认", true: "显示", false: "隐藏" }, value => {
+      if (value === "") delete mob.bossBar;
+      else mob.bossBar = value === "true";
+    });
+    if (mob.boss) {
+      bind(bossGrid, mob.boss, "pool", "共享生命池", "text", "独立");
+      for (const [key, label, hint] of [["shield", "护盾", 0], ["enrageTicks", "狂暴等待", 0],
+        ["enrageDamage", "伤害倍率", 1.5], ["enrageSpeed", "速度倍率", 1.2], ["wipeTicks", "重置等待", 100]])
+        bind(bossGrid, mob.boss, key, label, "number", "默认 " + hint);
+    }
+    boss.append(button(mob.boss ? "移除首领参数" : "添加首领参数", () => {
+      if (mob.boss) delete mob.boss;
+      else mob.boss = { shield: 10, enrageTicks: 200 };
+      render();
+    }));
+    const weights = section("weights", "AI 权重", "0 – 10");
+    const weightGrid = group(weights);
+    for (const [key, label] of Object.entries(weightLabels)) {
+      field(weightGrid, label, key, mob.weights?.[key], "number", value => {
+        if (value !== undefined) {
+          mob.weights ??= {};
+          mob.weights[key] = value;
+        } else if (mob.weights) delete mob.weights[key];
+      }, "默认 1");
+    }
+    const rules = section("rules", "事件规则", String(mob.rules?.length ?? 0) + " 条");
+    (mob.rules ?? []).forEach((rule, index) => {
+      const entry = el("div", "rule");
+      const head = el("div", "row");
+      head.append(el("strong", "", "规则 " + (index + 1)), button("删除规则", () => {
+        mob.rules.splice(index, 1);
+        if (!mob.rules.length) delete mob.rules;
+        render();
+      }, "minor"));
+      entry.append(head);
+      const basic = group(entry);
+      bind(basic, rule, "event", "触发事件", events);
+      bind(basic, rule, "cooldownTicks", "冷却刻数", "number", "默认 0");
+      for (const key of ["conditions", "actions"]) {
+        const isAction = key === "actions";
+        const label = isAction ? "动作" : "条件";
+        const rows = rule[key] ?? [];
+        rows.forEach((row, i) => {
+          const line = el("div", "expression");
+          bind(line, row, isAction ? "key" : "field", isAction ? "写入变量" : "读取字段", "text", "", true);
+          bind(line, row, "op", "运算", isAction ? operands : comparisons);
+          bind(line, row, "value", "数值", "number", "", true);
+          if (!isAction || rows.length > 1) line.append(button("移除" + label, () => {
+            rows.splice(i, 1);
+            if (rows.length === 0) delete rule[key];
+            render();
+          }, "minor"));
+          entry.append(line);
+        });
+        if (rows.length < 8) entry.append(button("添加" + label, () => {
+          rule[key] ??= [];
+          rule[key].push(isAction ? { op: "add", key: "combat.hits", value: 1 } : { field: "health", op: "le", value: 0.5 });
+          render();
+        }));
+      }
+      rules.append(entry);
+    });
+    if ((mob.rules?.length ?? 0) < 32) rules.append(button("添加规则", () => {
+      mob.rules ??= [];
+      mob.rules.push({ event: "damaged", actions: [{ op: "add", key: "combat.hits", value: 1 }] });
+      render();
+    }, "primary"));
+    preview();
+  }
+  switchMode(false);
+}

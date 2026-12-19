@@ -30,6 +30,10 @@ public record MobCatalog(Map<String, MobTemplate> mobs, Map<String, SpawnPoint> 
         lootTables = Collections.unmodifiableMap(tables);
     }
 
+    public static MobCatalog parse(String source) throws InvalidConfigurationException {
+        return CatalogReader.parse(source);
+    }
+
     public static MobCatalog load(File file) throws IOException, InvalidConfigurationException {
         try {
             return CatalogReader.parse(Files.readString(file.toPath()));

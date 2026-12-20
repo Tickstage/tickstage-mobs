@@ -31,9 +31,9 @@ test("complete combat, phase and spawn settings can be expressed together", () =
         threatDecay: 0.15, switchRatio: 1.2, faction: "team:one", assistRadius: 128,
         keepDistance: 8, bossBar: true,
         phases: [
-          { id: "opening", skill: "one", skillLevel: 2, skillRange: 24, target: "enemy" },
-          { id: "middle", skill: "two", target: "point", threshold: 0.65 },
-          { id: "final", skill: "three", target: "self", threshold: 0.2, speedMultiplier: 1.5 },
+          { id: "opening", skills: [{ id: "one", level: 2, range: 24, target: "enemy" }] },
+          { id: "middle", skills: [{ id: "two", target: "point" }], threshold: 0.65 },
+          { id: "final", skills: [{ id: "three", target: "self" }], threshold: 0.2, speedMultiplier: 1.5 },
         ],
         drops: [{ material: "IRON_NUGGET", amount: 6, chance: 1e-7 }],
       },
@@ -93,9 +93,9 @@ test("reject ambiguous phase order or invalid skill dependencies", () => {
   rejectMob({ phases: [{ id: "a", threshold: 0.9 }] }, "phases[0].threshold");
   rejectMob({ phases: [{ id: "a" }, { id: "b" }] }, "phases[1].threshold");
   rejectMob({ phases: [{ id: "a" }, { id: "a", threshold: 0.25 }] }, "phases[1].id");
-  rejectMob({ phases: [{ id: "a", target: "self" }] }, "phases[0].skill");
-  rejectMob({ phases: [{ id: "a", skill: "spell", target: "unknown" }] }, "phases[0].target");
-  rejectMob({ phases: [{ id: "a", skill: "spell", skillRange: 30 }] }, "phases[0].skillRange");
+  rejectMob({ phases: [{ id: "a", target: "self" }] }, "phases[0].target");
+  rejectMob({ phases: [{ id: "a", skills: [{id: "spell", target: "unknown"}] }] }, "phases[0].skills[0].target");
+  rejectMob({ phases: [{ id: "a", skills: [{id: "spell", range: 30}] }] }, "phases[0].skills[0].range");
 });
 
 test("reject impossible range, faction, and assist settings", () => {
@@ -139,12 +139,12 @@ test("multi-skill stages support forward references, equal bounds and phase-loca
       { id: "opener", target: "self", minRange: 0, range: 0.1, priority: 0, intervalTicks: 0 },
     ] },
     { id: "second", threshold: 0.5, skills: [{ id: "opener" }] },
-    { id: "last", threshold: 0.25, skill: "opener", target: "enemy" },
+    { id: "last", threshold: 0.25, skills: [{ id: "opener", target: "enemy" }] },
   ] } } });
   assert.match(yaml, /"after": "opener"/);
   assert.match(yaml, /"windowTicks": 72000/);
-  assert.match(yaml, /"skill": "opener"/);
-  assert.equal(yaml.match(/"skills":/g)?.length, 2);
+  assert.match(yaml, /"id": "opener"/);
+  assert.equal(yaml.match(/"skills":/g)?.length, 3);
   const skills = Array.from({ length: 16 }, (_, i) => i === 15 ? { id: "s15" }
     : { id: "s" + i, after: "s" + (i + 1), windowTicks: 1 });
   defineMobs({ mobs: { guard: { entity: "HUSK", phases: [{ id: "first", skills }] } } });
@@ -155,7 +155,7 @@ test("multi-skill lists reject malformed, duplicate and conflicting definitions"
     rejectMob({ phases: [{ id: "first", skills }] }, "phases[0].skills");
   }
   for (const legacy of [{ skill: "a" }, { skillLevel: 1 }, { skillRange: 12 }, { target: "self" }]) {
-    rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }], ...legacy }] }, "phases[0].skills");
+    rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }], ...legacy }] }, "phases[0]." + Object.keys(legacy)[0]);
   }
   rejectMob({ phases: [{ id: "first", skills: [{}] }] }, "phases[0].skills[0].id");
   rejectMob({ phases: [{ id: "first", skills: [{ id: "a" }, { id: "a" }] }] }, "phases[0].skills[1].id");
@@ -1137,20 +1137,85 @@ test("spawn conditions reject unknown filters, inverted light bounds and invalid
   rejectMob({ conditions: {} }, "conditions");
 });
 
-test("warden phase requires a concrete guard and breakable skill", () => {
-  const phase = { id: "sunder", target: "aim", skill: "warden:sunder_cone", skillRange: 16,
-    staggerTicks: 40, guard: "escort" } as const;
+test("phase summons require bounded count and a concrete template", () => {
+  const phase = { id: "sunder", skills: [{id: "warden:sunder_cone", target: "aim", range: 16,
+    staggerTicks: 40}], summon: {mob: "escort", count: 2, radius: 4} } as const;
   assert.match(mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]},escort:{entity:"HUSK"}}}), /"aim"/);
-  assert.throws(() => mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]}}}), /unknown guard/);
+  assert.throws(() => mobsYaml({mobs:{boss:{entity:"HUSK", phases:[phase]}}}), /unknown summon/);
   rejectMob({phases:[{id:"broken",staggerTicks:40}]}, "phases[0].staggerTicks");
+  rejectMob({phases:[{id:"broken",summon:{mob:"x",count:9}}]}, "phases[0].summon.count");
+  rejectMob({phases:[{id:"broken",summon:{mob:"x",radius:0}}]}, "phases[0].summon.radius");
 });
 
-test("phase break damage and immunity require a stagger window", () => {
-  const phase = {id:"strike", skill:"warden:sunder_cone", target:"aim", skillRange:7,
+test("only the selected skill opts into a break window", () => {
+  const skill = {id:"warden:sunder_cone", target:"aim", range:7,
     staggerTicks:40, breakDamage:5, breakImmunityTicks:20} as const;
-  assert.match(mobsYaml({mobs:{boss:{entity:"HUSK",phases:[phase]}}}), /"breakDamage": 5/);
+  const source = (entry: typeof skill | Record<string, unknown>) => ({phases:[{id:"strike",skills:[entry,{id:"wait"}]}]});
+  assert.match(mobsYaml({mobs:{boss:{entity:"HUSK",phases:[{id:"strike",skills:[skill]}]}}}), /"breakDamage": 5/);
   for (const breakDamage of [0, -1, NaN, Infinity])
-    rejectMob({phases:[{...phase, breakDamage}]}, "phases[0].breakDamage");
-  rejectMob({phases:[{id:"strike",skill:"slash",breakDamage:5}]}, "phases[0].staggerTicks");
-  rejectMob({phases:[{...phase,breakImmunityTicks:1201}]}, "phases[0].breakImmunityTicks");
+    rejectMob(source({...skill, breakDamage}), "phases[0].skills[0].breakDamage");
+  rejectMob(source({id:"slash",breakDamage:5}), "phases[0].skills[0].staggerTicks");
+  rejectMob(source({...skill,breakImmunityTicks:1201}), "phases[0].skills[0].breakImmunityTicks");
+});
+
+test("event facts, writes and casts compose, but attacker facts require a damage event", () => {
+  const trigger = {skill:"test:counter",target:"attacker"} as const;
+  const yaml = mobsYaml({mobs:{a:{entity:"HUSK",rules:[
+    {event:"damaged",conditions:[{field:"damage",op:"gt",value:0},{field:"attackerDistance",op:"le",value:16}],
+      trigger,actions:[{op:"set",key:"combat.hits",value:0}]},
+    {event:"phaseChange",conditions:[{field:"phaseIndex",op:"eq",value:1}],trigger:{skill:"a",target:"target"}}
+  ],phases:[{id:"opening",skills:[{id:"bolt",conditions:[{field:"targetStacks.a:burn",op:"ge",value:2}]}]}]}}});
+  assert.match(yaml,/attackerDistance/);
+  rejectMob({rules:[{event:"released",trigger}]}, "rules[0].trigger.target");
+  rejectMob({rules:[{event:"damaged",trigger:{...trigger,x:1}}]}, "rules[0].trigger");
+  for (const field of ["damage","attackerDistance","targetStacks.bad/"]) {
+    rejectMob({phases:[{id:"strike",skills:[{id:"hit",conditions:[{field,op:"ge",value:1}]}]}]}, "phases[0].skills[0].conditions[0].field");
+  }
+});
+
+test("encounter cues and damage modifiers compose independently", () => {
+  const cues = [
+    {event:"idle",text:"等待"}, {event:"phase",id:"start",text:"开始"},
+    {event:"cast",id:"test:hit",text:"闪避",progress:true}, {event:"release",id:"test:hit",sound:"entity.generic.explode"},
+    {event:"victory",text:"获胜"}, {event:"break",text:"破招"}
+  ] as const;
+  const yaml = mobsYaml({mobs:{a:{entity:"HUSK", boss:{equipment:{hand:"GOLDEN_AXE"},knockbackResistance:.76},
+    combat:{cues:[...cues,{event:"link",id:"test:ally",range:10,color:0x69f4ff},{event:"stacks",id:"test:mark",text:"印"}],
+      modifiers:[{event:"incoming",source:"player",conditions:[{field:"summonDistance.test:ally",op:"le",value:10}],multiplier:.35},
+                 {event:"melee",stacks:"test:mark",perStack:.5,cap:3}]},
+    phases:[{id:"start",fx:"crown_a"}],rules:[
+      {event:"engage",trigger:{skill:"test:well",target:"home",x:11}},
+      {event:"pulse",cooldownTicks:2,trigger:{skill:"test:pulse",target:"self"}}]}}});
+  assert.match(yaml,/test:well/);
+  assert.match(yaml,/闪避/);
+  rejectMob({rules:[{event:"pulse",trigger:{skill:"test:pulse",target:"self"}}]}, "rules[0].cooldownTicks");
+  rejectMob({boss:{meleePerStack:.5}}, "boss.meleePerStack");
+  rejectMob({phases:[{id:"open",fx:"bad:id"}]}, "phases[0].fx");
+});
+
+test("participant selection supports rank, range and per-candidate conditions", () => {
+  const trigger = {target:"participant",skill:"trial:bolt",sort:"threat",rank:2,minRange:2,range:14,
+    filters:[{field:"targetStacks.trial:mark",op:"ge",value:1},{field:"targetHealth",op:"le",value:.4}]} as const;
+  const yaml = mobsYaml({mobs:{trial:{entity:"HUSK",rules:[{event:"engage",trigger}]}}});
+  assert.match(yaml,/"rank": 2/);
+  for (const [key,value] of Object.entries({rank:17,sort:"other",minRange:15,range:65,filters:[],x:5}))
+    rejectMob({rules:[{event:"engage",trigger:{...trigger,[key]:value}}]}, "rules[0].trigger." + key);
+});
+
+test("cue validation and damage caps reject invalid or context-free fields", () => {
+  for (const [cue,key] of [
+    [{event:"link"},"id"],[{event:"cast",text:"ok",range:2},"event"],[{event:"phase",text:"x",progress:true},"progress"],
+    [{event:"break",text:"x",subtitle:"x"},"subtitle"],[{event:"idle",sound:"BAD"},"sound"],
+    [{event:"link",id:"x",color:0x1000000},"color"],[{event:"victory",text:"x",pitch:0},"pitch"]
+  ] as const) rejectMob({combat:{cues:[cue]}}, "combat.cues[0]." + key);
+  for (const [modifier,key] of [
+    [{multiplier:-1},"multiplier"],[{multiplier:17},"multiplier"],[{stacks:"burn"},"perStack"],
+    [{perStack:1},"stacks"],[{multiplier:1,source:"foo"},"source"],[{stacks:"burn",perStack:.1,cap:101},"cap"]
+  ] as const) rejectMob({combat:{modifiers:[{event:"incoming",...modifier}]}}, "combat.modifiers[0]." + key);
+});
+
+test("boss room requires an explicit pool", () => {
+  rejectMob({ boss: { room: "east" } }, "boss.room");
+  rejectMob({ boss: { pool: "twins", room: "bad/" } }, "boss.room");
+  assert.match(mobsYaml({ mobs: { a: { entity: "HUSK", boss: { pool: "twins", room: "east" } } } }), /"room": "east"/);
 });

@@ -31,6 +31,30 @@ class PityStoreTest {
         return store.roll(A, TABLE, ENTRY, 0, pity, NO_DRAW);
     }
 
+    @Test void checkpointPreservesLaterRollsAndRetriesRefusedWrites() throws IOException {
+        store.snapshot(false).write();
+        assertFalse(Files.exists(path));
+        assertFalse(missOrGuarantee(3));
+        var snapshot = store.snapshot(false);
+        assertFalse(missOrGuarantee(3));
+        snapshot.write();
+        var reader = new PityStore(path);
+        reader.load();
+        assertEquals(1, reader.misses(A, TABLE, ENTRY));
+        String old = Files.readString(path);
+        Files.writeString(path, "external");
+        assertThrows(IOException.class, store.snapshot(false)::write);
+        assertEquals("external", Files.readString(path));
+        Files.writeString(path, old);
+        store.snapshot(false).write();
+        reader.load();
+        assertEquals(2, reader.misses(A, TABLE, ENTRY));
+        assertTrue(missOrGuarantee(3));
+        store.snapshot(false).write();
+        reader.load();
+        assertEquals(0, reader.misses(A, TABLE, ENTRY));
+    }
+
     @Test void guaranteedOnNthAttemptAndRepeatsFromZero() {
         for (int cycle = 0; cycle < 2; cycle++) {
             assertFalse(missOrGuarantee(3));

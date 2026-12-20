@@ -15,21 +15,69 @@ mobs:
     reach: 3
     attackTicks: 38
     bossBar: true
-    boss: {wipeTicks: 120, enrageTicks: 3600, enrageDamage: 1.8, enrageSpeed: 1.35}
-    combat: {windupTicks: 10, recoveryTicks: 9, spawnEffect: true, deathEffect: true}
+    boss:
+      wipeTicks: 120
+      enrageTicks: 3600
+      enrageDamage: 1.8
+      enrageSpeed: 1.35
+      knockbackResistance: 0.76
+      equipment:
+        head: GOLDEN_HELMET
+        chest: CHAINMAIL_CHESTPLATE
+        legs: GOLDEN_LEGGINGS
+        feet: GOLDEN_BOOTS
+        hand: GOLDEN_AXE
+        off_hand: ECHO_SHARD
+    combat:
+      windupTicks: 10
+      recoveryTicks: 9
+      spawnEffect: true
+      deathEffect: true
+      modifiers:
+        - event: incoming
+          source: player
+          conditions: [{field: summonDistance.eclipse:anchor, op: le, value: 10}]
+          multiplier: 0.35
+        - {event: melee, source: player, stacks: eclipse:erosion, perStack: 0.5, cap: 3}
+      cues:
+        - {event: stacks, id: eclipse:erosion, text: 蚀痕, sound: block.respawn_anchor.charge, endSound: block.amethyst_block.chime, pitch: 1.2}
+        - {event: link, id: eclipse:anchor, range: 10, color: 6943999, text: 护卫减伤 65%, endSound: block.beacon.deactivate, pitch: 1.4}
+        - {event: idle, text: 进入青色月井站定 0.6 秒净化}
+        - {event: break, text: 破招成功 · 趁机进攻, sound: block.glass.break, pitch: 0.55}
+        - {event: break, channel: title, text: 破招成功, subtitle: 趁机进攻}
+        - {event: victory, text: 日蚀已终 · 天衡台重见晨光, sound: ui.toast.challenge_complete}
+        - {event: release, sound: entity.generic.explode, pitch: 1.32}
+        - {event: phase, id: dawn, text: "Ⅰ 拂晓之印 · 每 7 秒叠蚀痕，进入月井净化", sound: block.end_portal.spawn, pitch: 1.45}
+        - {event: phase, id: transit, text: "Ⅱ 双星牵引 · 击杀星使或将二者拉开超过 10 格", sound: block.end_portal.spawn, pitch: 1.45}
+        - {event: phase, id: totality, text: "Ⅲ 永夜将临 · 永夜裁决可破招，其余招式请闪避", sound: block.end_portal.spawn, pitch: 1.45}
+        - {event: cast, id: eclipse:brand, text: "烙日星印 · 离开脚下红圈，再横移躲矛", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:lance, text: "贯星矛 · 横移出窄扇面", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:scythe, text: "弦月回斩 · 绕背或退出近身圈", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:undertow, text: "逆潮天幕 · 绕背并留意回斩", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:comet, text: "坠星 · 移出小红圈", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:totality, text: "永夜裁决 · 集火破招 18 点或退至 16 格外", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+        - {event: cast, id: eclipse:afterglow, text: "余烬追猎 · 离开落点", progress: true, sound: block.beacon.power_select, pitch: 0.85}
+    rules:
+      - {event: engage, trigger: {skill: eclipse:moon_well, target: home, x: 11}}
+      - {event: engage, trigger: {skill: eclipse:moon_well, target: home, x: -11}}
+      - {event: engage, trigger: {skill: eclipse:moon_well, target: home, z: 11}}
+      - {event: engage, trigger: {skill: eclipse:moon_well, target: home, z: -11}}
+      - {event: pulse, cooldownTicks: 2, trigger: {skill: eclipse:miasma_pulse, target: self}}
     weights: {cast: 3}
     rewards: {table: eclipse:observatory, minShare: 0.005, radius: 28}
     phases:
       - id: dawn
+        fx: eclipse_crown_dawn
         scale: 1.32
         skills:
           - {id: eclipse:brand, target: point, range: 22, priority: 6, intervalTicks: 136}
           - {id: eclipse:lance, target: aim, range: 16, priority: 10, after: eclipse:brand, windowTicks: 36}
           - {id: eclipse:scythe, target: aim, range: 7, priority: 5, intervalTicks: 98}
       - id: transit
+        fx: eclipse_crown_transit
         threshold: 0.68
         scale: 1.38
-        guard: eclipse:anchor
+        summon: {mob: eclipse:anchor}
         speedMultiplier: 1.1
         skills:
           - {id: eclipse:undertow, target: aim, range: 12, priority: 7, intervalTicks: 158}
@@ -37,14 +85,12 @@ mobs:
           - {id: eclipse:scythe, target: aim, range: 7, priority: 9, after: eclipse:undertow, windowTicks: 42}
           - {id: eclipse:lance, target: aim, range: 16, priority: 4, intervalTicks: 134}
       - id: totality
+        fx: eclipse_crown_totality
         threshold: 0.32
         scale: 1.46
         speedMultiplier: 1.24
-        staggerTicks: 48
-        breakDamage: 18
-        breakImmunityTicks: 54
         skills:
-          - {id: eclipse:totality, target: aim, range: 16, priority: 10, intervalTicks: 228}
+          - {id: eclipse:totality, staggerTicks: 48, breakDamage: 18, breakImmunityTicks: 54, target: aim, range: 16, priority: 10, intervalTicks: 228}
           - {id: eclipse:afterglow, target: point, range: 22, priority: 9, after: eclipse:totality, windowTicks: 45}
           - {id: eclipse:brand, target: point, range: 22, priority: 6, intervalTicks: 120}
           - {id: eclipse:lance, target: aim, range: 16, priority: 8, after: eclipse:brand, windowTicks: 32}

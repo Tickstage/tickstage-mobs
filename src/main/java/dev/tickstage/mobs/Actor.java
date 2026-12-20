@@ -10,6 +10,7 @@ import dev.tickstage.mobs.ai.SquadBoard;
 import org.bukkit.boss.*;
 import dev.tickstage.mobs.config.*;
 import dev.tickstage.mobs.skill.SkillBridge;
+import dev.tickstage.mobs.skill.TemplateSkills;
 import org.bukkit.*;
 import org.bukkit.entity.*;
 import java.util.*;
@@ -26,12 +27,20 @@ final class Actor {
     final String spawner;
     final Brain brain;
     final Reaction reaction;
+    final CombatFeedback feedback;
+    final EventRules triggers;
+    private long triggerEpoch;
+    private boolean triggered, triggerBlocked;
+    private Object triggerService, triggerSnapshot;
+    private String skillProblem;
     final dev.tickstage.mobs.reward.Contribution contribution;
     final Encounter encounterGroup;
-    boolean enraged, phaseGuard;
+    boolean enraged, phaseSummon;
     final Location home;
     private final SkillBridge skills;
     private final SquadBoard board;
+    private final dev.tickstage.mobs.ai.Summons summons;
+    private final Map<UUID, Actor> actors;
     private UUID focus;
     private long flankUntil;
     private Brain.Decision last;
@@ -42,7 +51,9 @@ final class Actor {
     private final BossBar bar;
     private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
-    private SkillRule selected, pending;
+    private SkillRule selected;
+    private CastSpec pending;
+    private boolean reactiveCast;
     private long submitted, pausedReturn = -1;
     private long generation, breaks, immuneUntil;
     private BreakWindow breakWindow;
@@ -57,7 +68,7 @@ final class Actor {
     private boolean previouslyNear;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group, long firstTick) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group, dev.tickstage.mobs.ai.Summons summons, Map<UUID, Actor> actors, long firstTick) {
         cadence = new dev.tickstage.mobs.ai.Cadence(firstTick);
         lane = (int)(firstTick % 5);
         encounterGroup = group;
@@ -69,12 +80,17 @@ final class Actor {
         this.spawner = spawner;
         this.skills = skills;
         this.board = board;
+        this.summons = summons;
+        this.actors = actors;
         home = mob.getLocation();
         navigation = spec.movement().mode().equals("ground")
                 ? new GroundNavigation(mob, home, spec) : new SpatialNavigation(mob, home, spec);
         phases = new PhaseMachine(spec.phases());
         bar = spec.bossBar() ? Bukkit.createBossBar(displayName, BarColor.RED, BarStyle.SOLID) : null;
-        reaction = new Reaction(spec.behavior(), spec.rules().isEmpty() ? null : new EventRules(spec.rules()));
+        reaction = new Reaction(spec.behavior());
+        triggers = spec.rules().isEmpty() ? null : new EventRules(spec.rules());
+        feedback = spec.phases().stream().anyMatch(p -> !p.fx().isEmpty()) || !spec.combat().cues().isEmpty()
+                ? new CombatFeedback() : null;
         appearance = new Appearance(spec.model(), mob, models);
         brain = new Brain(spec.threatDecay());
     }
@@ -101,9 +117,9 @@ final class Actor {
     }
 
     void onPlayerStrike(long tick, double damage, boolean melee) {
-        var phase = phases.current();
-        int stagger = phase.staggerTicks();
-        if (stagger == 0 || tick < immuneUntil || breakWindow == null || pending == null || ticket == null
+        if (!(pending instanceof SkillRule rule)) return;
+        int stagger = rule.staggerTicks();
+        if (stagger == 0 || tick < immuneUntil || breakWindow == null || ticket == null
                 || control.active("unstoppable", tick) || !allowed(generation)) return;
         double remaining = mob.getHealth() - damage;
         int next = phases.index() + 1;
@@ -111,14 +127,14 @@ final class Actor {
             return;
         var current = ticket;
         var status = skills.status(current);
-        if (!breakWindow.hit(status, damage, melee, phase.breakDamage()) || !skills.interruptCast(current)
+        if (!breakWindow.hit(status, damage, melee, rule.breakDamage()) || !skills.interruptCast(current)
                 || ticket != current) return;
         breakWindow = null;
         generation++;
         breaks++;
         lastBreak = tick;
         staggerUntil = tick + stagger;
-        immuneUntil = staggerUntil + phase.breakImmunityTicks();
+        immuneUntil = staggerUntil + rule.breakImmunityTicks();
         control.apply("stun", stagger, tick);
         nextCast = tick + stagger;
         stop();
@@ -127,13 +143,194 @@ final class Actor {
         mob.getWorld().spawnParticle(Particle.CRIT, mob.getEyeLocation(), 18, .4, .3, .4, .12);
     }
 
+    int stacks(UUID target, String status) {
+        return skills.stacks(id(), target, status);
+    }
+
+    Actor nearestSummon(String template, double range) {
+        Actor nearest = null;
+        double best = range * range;
+        Location at = mob.getLocation();
+        for (var id : summons.children(id())) {
+            var child = actors.get(id);
+            if (child == null || !child.spec.id().equals(template) || child.mob.getWorld() != at.getWorld()
+                    || !child.mob.isValid() || child.mob.isDead()) continue;
+            double distance = at.distanceSquared(child.mob.getLocation());
+            if (distance <= best) {
+                nearest = child;
+                best = distance;
+            }
+        }
+        return nearest;
+    }
+
+    private static double fraction(Entity target) {
+        if (!(target instanceof LivingEntity entity)) return Double.NaN;
+        var max = entity.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+        return max == null || max.getValue() <= 0 ? Double.NaN : entity.getHealth() / max.getValue();
+    }
+
+    double multiplier(String event, Entity other, long tick) {
+        var combat = spec.combat();
+        if (combat.modifiers().isEmpty()) return 1;
+        String kind = other instanceof Player ? "player" : other instanceof LivingEntity ? "mob" : "environment";
+        return combat.multiplier(event, kind, field -> fact(field, other == null ? null : other.getUniqueId(), tick));
+    }
+
+    void stopEffects() {
+        triggerEpoch++;
+        triggered = triggerBlocked = false;
+        triggerService = triggerSnapshot = null;
+        if (triggers != null) triggers.reset();
+        if (feedback != null) feedback.clear();
+    }
+
+    boolean blocked() { return skillProblem != null || triggerBlocked; }
+
+    void skillProblem(String problem) {
+        if (Objects.equals(problem, skillProblem) || !mob.isValid() || mob.isDead()) return;
+        skillProblem = problem;
+        resetPlan();
+        if (problem != null) {
+            stop();
+            if (feedback != null) feedback.clear();
+            if (triggers != null && triggers.usesSkills) {
+                triggerEpoch++;
+                triggerSnapshot = null;
+                triggers.invalidate();
+                skills.resetEncounter(id());
+            }
+        }
+    }
+
+    void refreshRules(TemplateSkills watch) {
+        if (triggers == null || !triggers.usesSkills || skillProblem != null) return;
+        if (triggerSnapshot == watch.snapshot()) return;
+        triggerSnapshot = watch.snapshot();
+        Object service = watch.service();
+        if (service != triggerService) {
+            if (triggerService != null) triggers.invalidate();
+            triggerService = service;
+            triggerEpoch++;
+        }
+        boolean ready = triggers.refresh(watch::revision) && watch.triggersReady();
+        if (!ready && !triggerBlocked) {
+            triggers.clearPending();
+            revoke();
+            stop();
+            if (feedback != null) feedback.clear();
+        }
+        triggerBlocked = !ready;
+    }
+
+    void hitBy(Player player, double damage, Extensions hooks) {
+        if (triggers != null && !blocked() && participant(player, hooks))
+            triggers.signal(new EventRules.Signal("damaged", player.getUniqueId(), damage,
+                    player.getLocation().distance(mob.getLocation())));
+    }
+
+    private void signal(String event) {
+        reaction.signal(event);
+        if (triggers != null && !blocked()) triggers.signal(new EventRules.Signal(event));
+    }
+
+    private double fact(String field, UUID target, long tick) {
+        if (field.equals("health")) return Math.min(1, mob.getHealth() / traits.maxHealth());
+        if (field.equals("targetHealth")) return target == null ? Double.NaN : fraction(Bukkit.getEntity(target));
+        if (field.equals("threat")) return target == null ? Double.NaN : brain.threat(target);
+        if (field.equals("distance")) {
+            Entity other = target == null ? null : Bukkit.getEntity(target);
+            return other == null || other.getWorld() != mob.getWorld() ? Double.NaN : other.getLocation().distance(mob.getLocation());
+        }
+        if (field.startsWith("summonDistance.")) {
+            Actor child = nearestSummon(field.substring("summonDistance.".length()), Double.POSITIVE_INFINITY);
+            return child == null ? Double.NaN : child.mob.getLocation().distance(mob.getLocation());
+        }
+        if (field.equals("summonCount")) return summons.children(id()).size();
+        if (field.equals("ownerDistance")) {
+            UUID owner = summons.owner(id());
+            Entity source = owner == null ? null : Bukkit.getEntity(owner);
+            return source == null || source.getWorld() != mob.getWorld()
+                    ? Double.NaN : source.getLocation().distance(mob.getLocation());
+        }
+        if (field.equals("phaseIndex")) return phases.index();
+        if (field.equals("combatTicks")) return Math.max(0, tick - engagedAt);
+        if (field.startsWith("targetStacks.")) {
+            int count = target == null ? -1 : stacks(target, field.substring("targetStacks.".length()));
+            return count < 0 ? Double.NaN : count;
+        }
+        return memory.read(field);
+    }
+
+    private void runRules(long tick, Extensions hooks) {
+        if (triggers == null || blocked()) return;
+        if (brain.state() == Brain.State.COMBAT) triggered = true;
+        if (!triggered) {
+            triggers.clearPending();
+            return;
+        }
+        UUID focus = brain.target();
+        triggers.run(tick, memory, field -> fact(field, focus, tick),
+                (trigger, attacker) -> dispatch(trigger, attacker, tick, hooks));
+    }
+
+    private UUID select(EventRule.Selection selector, double reach, Extensions hooks, long tick) {
+        var ranking = new TargetRanking(selector);
+        var at = mob.getLocation();
+        double radius = Math.min(reach, selector.range());
+        for (var player : at.getNearbyPlayers(radius)) {
+            double distance = at.distance(player.getLocation());
+            if (distance > radius || distance < selector.minRange() || !participant(player, hooks)) continue;
+            UUID id = player.getUniqueId();
+            if (!dev.tickstage.mobs.ai.BehaviorTree.matches(selector.filters(), field -> fact(field, id, tick))
+                    || !mob.hasLineOfSight(player)) continue;
+            ranking.offer(id, distance, fraction(player), brain.threat(id));
+        }
+        return ranking.selected();
+    }
+
+    private String dispatch(EventRule.Trigger trigger, UUID attacker, long tick, Extensions hooks) {
+        if (trigger.directed()) {
+            if (ticket != null || control.pending() != null) return "BUSY";
+            if (control.active("stun", tick) || control.active("silence", tick)) return "CONTROLLED";
+            if (control.recovering(tick)) return "RECOVERING";
+            if (!allowed(generation)) return "INVALID_TARGET";
+            var rule = skills.aimedRule(trigger);
+            if (rule == null) return "UNAVAILABLE";
+            UUID victim = switch (trigger.target()) {
+                case "participant" -> select(trigger.selection(), rule.range(), hooks, tick);
+                case "attacker" -> attacker;
+                default -> brain.target();
+            };
+            if (victim == null) return "INVALID_TARGET";
+            if (!(Bukkit.getEntity(victim) instanceof LivingEntity target)
+                    || (target instanceof Player player ? !participant(player, hooks) : !hostile(actors.get(victim)))
+                    || target.getLocation().distanceSquared(mob.getLocation()) > rule.range() * rule.range()
+                    || !mob.hasLineOfSight(target)) return "INVALID_TARGET";
+            return cast(rule, target, tick, hooks);
+        }
+        long epoch = triggerEpoch;
+        Location at = trigger.target().equals("home") ? home.clone().add(trigger.x(), 0, trigger.z()) : null;
+        return skills.trigger(id(), at, trigger, () -> epoch == triggerEpoch && mob.isValid()
+                && !mob.isDead() && mob.getWorld() == home.getWorld() && triggered && !blocked(),
+                uuid -> participant(Bukkit.getPlayer(uuid), hooks));
+    }
+
+    void effects(long tick, Extensions hooks) {
+        if (blocked() || !mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return;
+        runRules(tick, hooks);
+        if (feedback != null) feedback.update(this, tick, hooks, pending == null ? "" : pending.id(),
+                pending == null || ticket == null ? 0 : ticket.windupTicks(), submitted, lastBreak, staggerUntil);
+    }
+
     private void strike(LivingEntity target, long tick) {
         nextAttack = tick + spec.attackTicks();
         control.recover(tick, spec.combat().recoveryTicks());
         attacks++;
         appearance.cue("melee");
         mob.swingMainHand();
-        target.damage(traits.meleeDamage() * (enraged ? spec.boss().enrageDamage() : 1), mob);
+        double multiplier = multiplier("melee", target, tick);
+        target.damage(traits.meleeDamage() * multiplier * (enraged ? spec.boss().enrageDamage() : 1), mob);
     }
 
     static String display(String pattern, MobsApi.Traits traits) {
@@ -169,7 +366,7 @@ final class Actor {
     }
 
     String describe() { return snapshot() + " tier=" + cadence.tier() + " " + traits + appearance.trace() + (encounterGroup == null ? "" :
-                " pool=" + encounterGroup.key.group() + " shield=" + mob.getAbsorptionAmount()
+                " pool=" + encounterGroup.key.group() + " room=" + encounterGroup.key.room() + " shield=" + mob.getAbsorptionAmount()
                         + " enraged=" + enraged + " members=" + encounterGroup.fight.members().size()); }
 
     int phaseIndex() { return phases.index(); }
@@ -194,7 +391,7 @@ final class Actor {
     String routine() { return reaction.routine(); }
 
     String trace(long tick) {
-        return describe() + " breaks=" + breaks + " breakDamage=" + (breakWindow == null ? 0 : breakWindow.damage())
+        return describe() + (skillProblem == null ? "" : " skillBlocked=" + skillProblem) + (triggers == null ? "" : " triggerBlocked=" + triggerBlocked + triggers.trace()) + " breaks=" + breaks + " breakDamage=" + (breakWindow == null ? 0 : breakWindow.damage())
                 + " immuneUntil=" + immuneUntil + " lastBreak=" + lastBreak + " staggerUntil=" + staggerUntil + " control=" + control.describe(tick) + " windup=" + (control.pending() != null)
                 + " recovery=" + control.recovering(tick) + " tuning=" + tuning.describe(tick) + (spec.squad() == null ? "" : " squad=" + spec.squad().id() + " role="
                 + spec.squad().role() + " focus=" + focus + " directed=" + brain.directed()) + reaction.trace() + " variables=" + variables() + " scores=" + (last == null ? "[]" : last.trace()) + " threat=" + brain.threat()
@@ -243,6 +440,8 @@ final class Actor {
         applyScale();
         hide();
         resetPlan();
+        stopEffects();
+        skills.resetEncounter(id());
         nextAttack = nextCast = 0;
         lastSeen = null;
         mob.setHealth(traits.maxHealth());
@@ -268,7 +467,7 @@ final class Actor {
     }
 
     private boolean allowed(long epoch) {
-        if (epoch != generation || !mob.isValid() || mob.isDead() || brain.state() != Brain.State.COMBAT
+        if (blocked() || epoch != generation || !mob.isValid() || mob.isDead() || brain.state() != Brain.State.COMBAT
                 || mob.getWorld() != home.getWorld() || mob.getLocation().distanceSquared(home) > spec.leash() * spec.leash())
             return false;
         int next = phases.index() + 1;
@@ -304,7 +503,9 @@ final class Actor {
             castFailures = 0;
             releases++;
             appearance.cue("cast");
-            reaction.signal("released");
+            if (feedback != null) feedback.release(pending.id());
+            if (reactiveCast) reaction.signal("released");
+            else signal("released");
             pending = null;
             breakWindow = null;
         }
@@ -352,7 +553,7 @@ final class Actor {
         else stop();
     }
 
-    boolean step(long tick, Extensions hooks, Map<UUID, Actor> actors) {
+    boolean step(long tick, Extensions hooks) {
         if (!mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return false;
         Location at = mob.getLocation();
         var before = brain.state();
@@ -360,7 +561,7 @@ final class Actor {
             applyScale();
             memory.nextPhase();
             appearance.cue("phaseChange");
-            reaction.signal("phaseChange");
+            signal("phaseChange");
             resetPlan();
         }
         pollCast(tick);
@@ -368,7 +569,7 @@ final class Actor {
             var status = skills.status(prior);
             return status == null || status.drained();
         });
-        boolean stunned = control.active("stun", tick);
+        boolean stunned = blocked() || control.active("stun", tick);
         boolean rooted = control.active("root", tick);
         boolean busy = stunned || control.pending() != null || control.recovering(tick);
         var current = phases.current();
@@ -408,7 +609,7 @@ final class Actor {
             if (busy || control.active("silence", tick) || ticket != null || tick < nextCast || current.skills().isEmpty() || weights.cast() == 0)
                 return false;
             selected = planner.select(tick, seen.distance(), Math.min(1, mob.getHealth() / traits.maxHealth()),
-                    current.skills(), skill -> skills.cooldownRemaining(id(), skill));
+                    current.skills(), skill -> skills.cooldownRemaining(id(), skill), field -> fact(field, seen.id(), tick));
             return selected != null;
         }, focus, squad != null && squad.role().equals("guard"));
         var state = brain.state();
@@ -432,8 +633,10 @@ final class Actor {
                 reaction.signal("engage");
             }
             if (before == Brain.State.COMBAT) {
-                if (encounterGroup == null) contribution.clear();
                 if (encounterGroup == null) {
+                    contribution.clear();
+                    stopEffects();
+                    if (triggers != null && triggers.usesSkills) skills.resetEncounter(id());
                     memory.endCombat();
                     reaction.reset();
                     resetPlan();
@@ -448,9 +651,10 @@ final class Actor {
             if (state == Brain.State.RETURNING) returnSince = tick;
             if (state == Brain.State.IDLE && encounterGroup == null) restore();
         }
-        if (last.target() != null && !Objects.equals(previousTarget, last.target())) reaction.signal("targetChange");
+        if (last.target() != null && !Objects.equals(previousTarget, last.target())) signal("targetChange");
+        runRules(tick, hooks);
         boolean explicitWait = false;
-        if ((spec.behavior() != null || !spec.rules().isEmpty()) && state == Brain.State.COMBAT && last.target() != null) {
+        if (spec.behavior() != null && state == Brain.State.COMBAT && last.target() != null) {
             var original = last;
             boolean evaluated = false;
             for (var seen : observed) {
@@ -539,12 +743,7 @@ final class Actor {
             stop();
             return true;
         }
-        if (!current.skills().isEmpty() && !skills.available()) {
-            stop();
-            castResult = "UNAVAILABLE";
-            return true;
-        }
-        if (ticket != null || explicitWait) {
+        if (ticket != null || explicitWait || reactiveCast && submitted == tick) {
             stop();
             return true;
         }
@@ -585,56 +784,61 @@ final class Actor {
             }
         } else if (last.action() == Brain.Action.CAST && selected != null
                 && distance >= selected.minRange() && distance <= selected.range()) {
-            submitted = tick;
-            nextCast = tick + 10;
-            planner.attempted(selected);
-            lastAttempt = selected.id();
-            String issue = skills.problem(selected);
-            if (issue != null) {
-                castResult = issue;
-                deferCast(tick);
-                return true;
-            }
-            Location point = null;
-            if (selected.target().equals("point")) {
-                point = GroundTarget.project(mob.getEyeLocation(), target.getLocation(), selected.range());
-                if (point == null || at.distance(point) > selected.range()) {
-                    castResult = "INVALID_GROUND";
-                    return true;
-                }
-            }
-            if (selected.target().equals("aim")) {
-                var direction = target.getEyeLocation().toVector().subtract(mob.getEyeLocation().toVector());
-                direction.setY(0);
-                if (direction.lengthSquared() < 1e-8) return true;
-                mob.setRotation(at.clone().setDirection(direction).getYaw(), 0);
-            }
-            long epoch = generation;
-            java.util.function.BooleanSupplier permit = () -> allowed(epoch);
-            java.util.function.Predicate<UUID> recipients = uuid -> {
-                Player player = Bukkit.getPlayer(uuid);
-                return eligible(player) && player.getWorld() == mob.getWorld() && hooks.combatAllowed(spec, player);
-            };
-            casts++;
-            var admission = switch (selected.target()) {
-                case "point" -> skills.castAtTracked(id(), point, selected.id(), selected.level(), permit, recipients);
-                case "self", "aim" -> skills.castTracked(id(), null, selected.id(), selected.level(), permit, recipients);
-                default -> skills.castTracked(id(), target.getUniqueId(), selected.id(), selected.level(), permit, recipients);
-            };
-            ticket = admission.ticket();
-            if (!allowed(epoch)) {
-                revoke();
-                return true;
-            }
-            castResult = admission.result();
-            pending = ticket == null ? null : selected;
-            breakWindow = ticket != null && current.staggerTicks() > 0 ? new BreakWindow() : null;
-            if (ticket == null && (castResult.equals("ERROR") || castResult.equals("UNAVAILABLE"))) {
-                generation++;
-                deferCast(tick);
-            }
-            pollCast(tick);
+            cast(selected, target, tick, hooks);
         }
         return true;
+    }
+
+    private String cast(CastSpec rule, LivingEntity target, long tick, Extensions hooks) {
+        boolean reactive = rule instanceof CastSpec.Reaction;
+        Location at = mob.getLocation();
+        submitted = tick;
+        if (!reactive) nextCast = tick + 10;
+        planner.attempted(rule);
+        lastAttempt = rule.id();
+        Location point = null;
+        if (rule.target().equals("point")) {
+            point = GroundTarget.project(mob.getEyeLocation(), target.getLocation(), rule.range());
+            if (point == null || at.distance(point) > rule.range()) {
+                castResult = "INVALID_GROUND";
+                return castResult;
+            }
+        }
+        if (rule.target().equals("aim")) {
+            var direction = target.getEyeLocation().toVector().subtract(mob.getEyeLocation().toVector());
+            direction.setY(0);
+            if (direction.lengthSquared() < 1e-8) return "INVALID_TARGET";
+            mob.setRotation(at.clone().setDirection(direction).getYaw(), 0);
+        }
+        long epoch = generation;
+        java.util.function.BooleanSupplier permit = () -> allowed(epoch);
+        java.util.function.Predicate<UUID> recipients = uuid -> {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) return hostile(actors.get(uuid));
+            return reactive || encounterGroup != null ? participant(player, hooks)
+                    : eligible(player) && player.getWorld() == mob.getWorld() && hooks.combatAllowed(spec, player);
+        };
+        casts++;
+        var admission = switch (rule.target()) {
+            case "point" -> skills.castAtTracked(id(), point, rule.id(), rule.level(), permit, recipients);
+            case "self", "aim" -> skills.castTracked(id(), null, rule.id(), rule.level(), permit, recipients);
+            default -> skills.castTracked(id(), target.getUniqueId(), rule.id(), rule.level(), permit, recipients);
+        };
+        ticket = admission.ticket();
+        if (!allowed(epoch)) {
+            revoke();
+            return "REVOKED";
+        }
+        castResult = admission.result();
+        reactiveCast = reactive;
+        pending = ticket == null ? null : rule;
+        breakWindow = ticket != null && rule instanceof SkillRule option && option.staggerTicks() > 0 ? new BreakWindow() : null;
+        if (!reactive && ticket == null && castResult.equals("INVALID_TARGET")) deferCast(tick);
+        if (ticket == null && (castResult.equals("ERROR") || castResult.equals("UNAVAILABLE"))) {
+            generation++;
+            deferCast(tick);
+        }
+        pollCast(tick);
+        return admission.result();
     }
 }

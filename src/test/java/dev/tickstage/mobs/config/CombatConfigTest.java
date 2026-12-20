@@ -11,15 +11,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CombatConfigTest {
-    @Test void defaultAndLegacyConstructors() throws Exception {
+    @Test void defaultAndScaleValidation() throws Exception {
         var template = MobCatalog.parse("mobs: {test: {entity: ZOMBIE}}").mobs().get("test");
         assertEquals(new CombatSpec(0, 0, false, false), template.combat());
         assertEquals(1, template.phases().getFirst().scale());
-        assertEquals(1, new Phase("open", 1, 1, "", 1, 0).scale());
-        assertEquals(1, new Phase("open", 1, 1, "", 1, 0, "enemy", Weights.DEFAULT, List.of()).scale());
+        assertEquals(1, new Phase("open", 1, Weights.DEFAULT).scale());
         assertThrows(IllegalArgumentException.class, () -> new CombatSpec(201, 0, false, false));
         assertThrows(IllegalArgumentException.class, () ->
-                new Phase("open", 1, 1, "", 1, 0, "enemy", Weights.DEFAULT, Double.NaN));
+                new Phase("open", 1, 1, Weights.DEFAULT, List.of(), Double.NaN, null, ""));
     }
 
     @Test void combatTimingAndBothModelActionsSupportInheritance() throws Exception {
@@ -45,7 +44,7 @@ class CombatConfigTest {
                     entity: HUSK
                     phases:
                       - {id: start, scale: 0.25}
-                      - {id: first, threshold: 0.8, skill: opener, scale: 1.5}
+                      - {id: first, threshold: 0.8, skills: [{id: opener}], scale: 1.5}
                       - {id: combo, threshold: 0.5, skills: [{id: finish}], scale: 4}
                       - {id: final, threshold: 0.2}
                 """).mobs().get("a").phases();

@@ -12,7 +12,7 @@ final class Appearance {
     private final ModelSpec spec;
     private final Mob mob;
     private final ModelBridge bridge;
-    private ModelBridge.Session session;
+    private ModelBridge.Attachment session;
     private final Map<String,Integer> counts = new LinkedHashMap<>();
     private Location last;
     private String loop;
@@ -29,16 +29,21 @@ final class Appearance {
     }
 
     private void attach(long tick) {
-        if (closed || attempts >= 4 || tick < retry) return;
+        if (closed || tick < retry || attempts >= 4 && !spec.provider().equals("tickstage")) return;
         attempts++;
         retry = tick + 100;
-        session = bridge.attach(mob, spec.id());
+        session = bridge.attach(mob, spec);
         diagnostic = bridge.diagnostic();
         if (session != null) last = mob.getLocation();
     }
 
     void sample(long tick) {
         if (spec == null || closed) return;
+        if (session != null && !session.valid()) {
+            session.close();
+            session = null;
+            loop = null;
+        }
         if (session == null) attach(tick);
         if (session == null) return;
         Location at = mob.getLocation();
@@ -60,10 +65,10 @@ final class Appearance {
         if (name != null && session.play(name, false)) counts.merge(event, 1, Integer::sum);
     }
 
-    void close() {
+    void close(boolean death) {
         if (closed) return;
         closed = true;
-        if (session != null) session.close();
+        if (session != null && !(death && "tickstage".equals(spec.provider()))) session.close();
         session = null;
     }
 

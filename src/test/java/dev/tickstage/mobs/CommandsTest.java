@@ -14,7 +14,7 @@ class CommandsTest {
     }
 
     @Test void missingDependenciesFailValidationButDoNotClaimReloadWasRejected() throws Exception {
-        var catalog = MobCatalog.parse("mobs: {guard: {entity: HUSK}, boss: {entity: HUSK, phases: [{id: p1, skill: slam}]}}");
+        var catalog = MobCatalog.parse("mobs: {guard: {entity: HUSK}, boss: {entity: HUSK, phases: [{id: p1, skills: [{id: slam}]}]}}");
         var missing = List.of("boss/p1/slam (missing service)");
         String details = " templates=2 spawns=0 natural=0 unavailable=[boss/p1/slam (missing service)]";
         assertEquals("validate FAILED" + details, Commands.catalogReport(false, catalog, missing));

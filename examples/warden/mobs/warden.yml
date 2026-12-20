@@ -11,22 +11,25 @@ mobs:
     bossBar: true
     boss: {wipeTicks: 60}
     weights: {cast: 2}
+    combat:
+      cues:
+        - {event: cast, id: warden:quake_slam, text: 震地猛击 · 离开落点, progress: true}
+        - {event: cast, id: warden:sunder_cone, text: 破甲重斩 · 集火造成 5 点伤害打断, progress: true}
+        - {event: break, text: 破招成功 · 趁机进攻, sound: block.glass.break, pitch: 0.55}
     phases:
       - id: quake
-        skill: warden:quake_slam
-        skillLevel: 1
-        target: point
-        skillRange: 16
+        skills:
+          - {id: warden:quake_slam, target: point, range: 16}
       - id: sunder
         threshold: 0.5
-        skill: warden:sunder_cone
-        skillLevel: 1
-        target: aim
-        skillRange: 7
-        staggerTicks: 40
-        breakDamage: 5
-        breakImmunityTicks: 50
-        guard: warden:ruin_guard
+        skills:
+          - id: warden:sunder_cone
+            target: aim
+            range: 7
+            staggerTicks: 40
+            breakDamage: 5
+            breakImmunityTicks: 50
+        summon: {mob: warden:ruin_guard}
   warden:ruin_guard:
     entity: HUSK
     name: 遗迹护卫

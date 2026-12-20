@@ -1,6 +1,5 @@
 package dev.tickstage.mobs.config;
 
-import java.util.Map;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -15,14 +14,10 @@ class DecisionLimitsTest {
         return MobCatalog.parse(MOBS + "budget: " + section).budget();
     }
 
-    @Test void allConstructorsApplyDefaults() throws Exception {
+    @Test void absentAndEmptyBudgetApplyDefaults() throws Exception {
         var expected = new DecisionLimits(128, 4000);
         assertEquals(expected, MobCatalog.parse(MOBS).budget());
         assertEquals(expected, limits("{}"));
-        assertEquals(expected, new MobCatalog(Map.of(), Map.of()).budget());
-        assertEquals(expected, new MobCatalog(Map.of(), Map.of(), Map.of()).budget());
-        assertEquals(expected, new MobCatalog(Map.of(), Map.of(), Map.of(), Map.of()).budget());
-        assertEquals(expected, new MobCatalog(Map.of(), Map.of(), Map.of(), Map.of(), null).budget());
     }
 
     @Test void fieldsDefaultIndependentlyAndSupportInclusiveEndpoints() throws Exception {

@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TemplateInheritanceTest {
     @Test void inheritsExplicitFieldsAcrossForwardReferencesAndReplacesNestedSections() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   champion:
                     extends: veteran
@@ -49,7 +49,7 @@ class TemplateInheritanceTest {
     }
 
     @Test void defaultsAndFixedLevels() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   base: {entity: HUSK, name: Guardian}
                   fixed: {extends: base, growth: {minLevel: 12, healthPerLevel: 2, damagePerLevel: 0.5,
@@ -68,9 +68,9 @@ class TemplateInheritanceTest {
         StringBuilder chain = new StringBuilder("mobs:\n  t1: {entity: HUSK}\n");
         for (int i = 2; i <= 16; i++)
             chain.append("  t").append(i).append(": {extends: t").append(i - 1).append("}\n");
-        assertEquals(16, CatalogReader.parse(chain.toString()).mobs().size());
+        assertEquals(16, MobCatalog.parse(chain.toString()).mobs().size());
         chain.append("  t17: {extends: t16}\n");
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(chain.toString()));
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(chain.toString()));
         assertTrue(error.getMessage().contains("depth"), error::getMessage);
     }
 
@@ -95,7 +95,7 @@ class TemplateInheritanceTest {
             "{a: {entity: HUSK, growth: {level: 1}}} | a.growth.level"
     })
     void rejectsMalformedTemplate(String value, String path) {
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse("mobs: " + value));
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse("mobs: " + value));
         assertTrue(error.getMessage().contains(path), error::getMessage);
     }
 }

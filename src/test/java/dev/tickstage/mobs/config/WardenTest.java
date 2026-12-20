@@ -12,27 +12,27 @@ class WardenTest {
         var boss = MobCatalog.parse(source).mobs().get("warden:ruin_warden");
         assertEquals(2, boss.phases().size());
         var first = boss.phases().getFirst();
-        assertEquals("point", first.target());
-        assertEquals(0, first.staggerTicks());
+        assertEquals("point", first.skills().getFirst().target());
+        assertEquals(0, first.skills().getFirst().staggerTicks());
         var second = boss.phases().getLast();
-        assertEquals("aim", second.target());
+        assertEquals("aim", second.skills().getFirst().target());
         assertEquals(.5, second.threshold());
-        assertEquals(40, second.staggerTicks());
-        assertEquals("warden:ruin_guard", second.guard());
+        assertEquals(40, second.skills().getFirst().staggerTicks());
+        assertEquals("warden:ruin_guard", second.summon().mob());
         for (var phase : boss.phases()) {
-            assertEquals(1, phase.skillLevel());
-            assertEquals(phase == first ? 16 : 7, phase.skillRange());
+            assertEquals(1, phase.skills().getFirst().level());
+            assertEquals(phase == first ? 16 : 7, phase.skills().getFirst().range());
         }
-        assertEquals(5, second.breakDamage());
-        assertEquals(50, second.breakImmunityTicks());
-        assertEquals(0, first.breakDamage());
+        assertEquals(5, second.skills().getFirst().breakDamage());
+        assertEquals(50, second.skills().getFirst().breakImmunityTicks());
+        assertEquals(0, first.skills().getFirst().breakDamage());
         for (String value : new String[]{"0", "-1", ".inf", ".nan"})
             assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                     source.replace("breakDamage: 5", "breakDamage: " + value)));
         assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(source.replace("staggerTicks: 40", "")));
         assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(source.replace("breakImmunityTicks: 50", "breakImmunityTicks: 1201")));
-        for (var replacement : new String[]{"guard: missing", "guard: warden:ruin_warden", "staggerTicks: 0"})
+        for (var replacement : new String[]{"summon: {mob: missing}", "summon: {mob: warden:ruin_warden}", "summon: {mob: warden:ruin_guard, count: 9}", "summon: {mob: warden:ruin_guard, radius: 0}"})
             assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
-                    source.replace("guard: warden:ruin_guard", replacement)));
+                    source.replace("summon: {mob: warden:ruin_guard}", replacement)));
     }
 }

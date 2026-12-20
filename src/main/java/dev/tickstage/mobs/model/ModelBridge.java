@@ -38,6 +38,53 @@ public final class ModelBridge {
         return null;
     }
 
+    public Attachment attach(Mob mob, dev.tickstage.mobs.config.ModelSpec spec) {
+        if (!spec.provider().equals("tickstage")) return attach(mob, spec.id());
+        try {
+            for (Class<?> api : Bukkit.getServicesManager().getKnownServices()) {
+                if (!api.getName().equals("dev.tickstage.model.ModelApi")) continue;
+                Object service = Bukkit.getServicesManager().load(api);
+                if (service == null) continue;
+                if (!((java.util.Set<?>) api.getMethod("models").invoke(service)).contains(spec.id()))
+                    return skipped("MODEL_NOT_READY:" + spec.id());
+                Method attach = api.getMethod("attach", String.class, org.bukkit.entity.LivingEntity.class);
+                Class<?> type = attach.getReturnType();
+                Method valid = type.getMethod("valid");
+                Method play = type.getMethod("play", int.class, String.class, boolean.class);
+                Method stop = type.getMethod("stop", int.class);
+                Method close = type.getMethod("close");
+                Object instance = attach.invoke(service, spec.id(), mob);
+                diagnostic = "TICKSTAGE:" + spec.id();
+                return new Attachment() {
+                    private String state = diagnostic;
+                    private boolean closed;
+                    private boolean invoke(Method method, Object... args) {
+                        try { return !Boolean.FALSE.equals(method.invoke(instance, args)); }
+                        catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                            state = "TICKSTAGE_FAILED:" + describe(e);
+                            return false;
+                        }
+                    }
+                    public String diagnostic() { return state; }
+                    public boolean valid() {
+                        return !closed && Bukkit.getServicesManager().load(api) == service && invoke(valid);
+                    }
+                    public boolean rotate(float yaw) { return false; }
+                    public boolean play(String name, boolean loop) {
+                        return valid() && invoke(play, loop ? 0 : 1, name, loop);
+                    }
+                    public void stop(String name) { if (valid()) invoke(stop, 0); }
+                    public void close() {
+                        if (!closed) { closed = true; invoke(close); }
+                    }
+                };
+            }
+            return skipped("TICKSTAGE_UNAVAILABLE");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+            return skipped("ATTACH_FAILED:" + describe(ex));
+        }
+    }
+
     public Session attach(Mob mob, String modelId) {
         if (modelId == null || modelId.isBlank()) return skipped("NO_MODEL");
         Session session = null;
@@ -79,7 +126,16 @@ public final class ModelBridge {
         return cause.getClass().getSimpleName() + ":" + cause.getMessage();
     }
 
-    public static final class Session implements AutoCloseable {
+    public interface Attachment extends AutoCloseable {
+        boolean play(String name, boolean loop);
+        void stop(String name);
+        boolean rotate(float yaw);
+        String diagnostic();
+        default boolean valid() { return true; }
+        @Override void close();
+    }
+
+    public static final class Session implements Attachment {
         private final Supplier<Class<?>> provider;
         private final Binding b;
         private final Mob mob;

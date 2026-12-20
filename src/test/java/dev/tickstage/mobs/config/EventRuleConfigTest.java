@@ -17,12 +17,12 @@ class EventRuleConfigTest {
     private static final String RULE = "{event: pulse, actions: [" + WRITE + "]}";
 
     private List<EventRule> rules(String content) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {guard: {entity: HUSK, rules: " + content + "}}")
+        return MobCatalog.parse("mobs: {guard: {entity: HUSK, rules: " + content + "}}")
                 .mobs().get("guard").rules();
     }
 
     @Test void defaultAndInheritedRulesAreImmutableAndOrdered() throws Exception {
-        var templates = CatalogReader.parse("""
+        var templates = MobCatalog.parse("""
                 mobs:
                   base: {entity: HUSK}
                   parent:
@@ -77,7 +77,7 @@ class EventRuleConfigTest {
     }
 
     @Test void pulseIsNotABehaviorGuard() {
-        assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 "mobs: {guard: {entity: HUSK, behavior: {sequence: [{event: pulse}, {action: wait}]}}}"));
     }
 

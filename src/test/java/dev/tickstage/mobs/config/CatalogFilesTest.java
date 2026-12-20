@@ -31,8 +31,8 @@ class CatalogFilesTest {
         return assertThrows(InvalidConfigurationException.class, () -> CatalogFiles.load(main.toFile())).getMessage();
     }
 
-    @Test void standaloneHasSameValidationAndValuesAsOriginalLoader() throws Exception {
-        assertEquals(MobCatalog.load(main.toFile()), CatalogFiles.load(main.toFile()));
+    @Test void standaloneUsesTheSameValidationAsTextAndReportsLineNumbers() throws Exception {
+        assertEquals(MobCatalog.parse(Files.readString(main)), CatalogFiles.load(main.toFile()));
         Files.writeString(main, "mobs:\n  guard:\n    entity: HUSK\n    damage: -1\n");
         String error = failure();
         assertTrue(error.contains("mobs.yml:4: root.mobs.guard.damage"), error);
@@ -53,7 +53,7 @@ class CatalogFilesTest {
         assertEquals(80, result.mobs().get("child").health());
         assertEquals(12, result.mobs().get("child").damage());
         assertEquals("x:mid", result.spawns().get("spot").mob());
-        Object raw = CatalogFiles.export(main.toFile());
+        Object raw = CatalogFiles.exportForServer(main.toFile());
         var json = JsonParser.parseString(new Gson().toJson(raw)).getAsJsonObject().getAsJsonObject("mobs");
         assertEquals("x:mid", json.getAsJsonObject("child").get("extends").getAsString());
         assertFalse(json.getAsJsonObject("child").has("entity"));
@@ -74,7 +74,7 @@ class CatalogFilesTest {
         String error = failure();
         assertTrue(error.contains("mobs/duplicate.yml:3: root.mobs.guard"), error);
         assertTrue(error.contains("mobs.yml:2"), error);
-        assertThrows(InvalidConfigurationException.class, () -> CatalogFiles.export(main.toFile()));
+        assertThrows(InvalidConfigurationException.class, () -> CatalogFiles.exportForServer(main.toFile()));
     }
 
     @Test void invalidInheritedListPropertyPointsToParentSource() throws Exception {
@@ -106,7 +106,7 @@ class CatalogFilesTest {
     }
 
     @Test void rejectsNonTemplateSectionsSyntaxErrorsAliasesAndUnsafeTags() throws Exception {
-        for (String yaml : List.of("mobs: {}\nspawns: {}", "{}", "mobs: [", "mobs: []",
+        for (String yaml : List.of("mobs: {}\nbudget: {}", "{}", "mobs: [", "mobs: []",
                 "mobs: {enemy: &x {entity: HUSK}, other: *x}", "mobs: {enemy: {entity: HUSK, name: ~}}",
                 "mobs: {enemy: !!java.util.HashMap {entity: HUSK}}", "mobs: {enemy: {==: Test}}",
                 "mobs: {enemy: {entity: HUSK}}\n---\nmobs: {}")) {
@@ -121,5 +121,23 @@ class CatalogFilesTest {
         assertEquals(1, CatalogFiles.load(main.toFile()).mobs().size());
         Files.createSymbolicLink(folder.resolve("linked.yml"), main);
         assertThrows(IOException.class, () -> CatalogFiles.load(main.toFile()));
+    }
+    @Test void standaloneAndDirectoryInputsRejectUnsafeNodesBeforeConstruction() throws Exception {
+        for (String field : List.of("name: !!java.lang.String x", "name: &name value", "&alias name: value",
+                "name: !!timestamp 2002-12-14", "name: !!binary eA==", "==: unsafe", "a/b: value", "name: null")) {
+            String source = "mobs: {test: {entity: HUSK, " + field + "}}";
+            Files.writeString(main, source);
+            assertEquals(failure(), assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(source)).getMessage());
+        }
+    }
+
+    @Test void literalKeysAndQuotedYamlNumbersSurviveSinglePassExport() throws Exception {
+        Files.writeString(main, "mobs: {unit.v1: {entity: HUSK, name: '0004', health: 0x20}}");
+        fragment("one.yml", "mobs: {demo:child.v2: {extends: unit.v1, name: 'yes'}}");
+        var raw = JsonParser.parseString(new Gson().toJson(CatalogFiles.exportForServer(main.toFile())))
+                .getAsJsonObject().getAsJsonObject("mobs");
+        assertEquals("0004", raw.getAsJsonObject("unit.v1").get("name").getAsString());
+        assertEquals("yes", raw.getAsJsonObject("demo:child.v2").get("name").getAsString());
+        assertEquals(32, CatalogFiles.load(main.toFile()).mobs().get("demo:child.v2").health());
     }
 }

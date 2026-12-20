@@ -27,7 +27,7 @@ class AiPresetTest {
         var melee = template("ai: melee");
         assertEquals(16, melee.attackTicks());
         assertEquals(new Weights(1.4, 1, 1.2, 1, 1), melee.phases().getFirst().weights());
-        var ranged = template("ai: ranged, phases: [{id: open, skill: fire}]");
+        var ranged = template("ai: ranged, phases: [{id: open, skills: [{id: fire}]}]");
         assertEquals(6, ranged.keepDistance());
         assertEquals(new Weights(1, 1.2, 1, 1.5, 1), ranged.phases().getFirst().weights());
         assertEquals("fire", ranged.phases().getFirst().skills().getFirst().id());

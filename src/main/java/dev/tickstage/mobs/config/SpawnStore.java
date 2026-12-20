@@ -1,5 +1,6 @@
 package dev.tickstage.mobs.config;
 
+import dev.tickstage.mobs.StateWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,11 +35,21 @@ public final class SpawnStore {
     }
 
     public void save(SpawnScheduler scheduler, long tick) throws IOException {
+        snapshot(scheduler, tick).write();
+    }
+
+    public StateWriter.Snapshot snapshot(SpawnScheduler scheduler, long tick) {
+        var timers = scheduler.snapshot(tick);
+        return () -> write(timers);
+    }
+
+    private void write(Map<String, SpawnScheduler.State> timers) throws IOException {
         if (!loaded) throw new IOException("Spawn state not loaded successfully: " + path);
         var body = new StringBuilder();
-        new TreeMap<>(scheduler.snapshot(tick)).forEach((id, state) -> body.append(id).append('\t')
+        new TreeMap<>(timers).forEach((id, state) -> body.append(id).append('\t')
                 .append(state.remainingTicks()).append('\t').append(state.pending()).append('\n'));
         String content = VERSION + "\t" + checksum(body.toString()) + "\n" + body;
+        if (content.equals(baseline) && content.equals(read())) return;
         Files.createDirectories(path.getParent());
         Path temp = Files.createTempFile(path.getParent(), ".spawn-", ".tmp");
         try {

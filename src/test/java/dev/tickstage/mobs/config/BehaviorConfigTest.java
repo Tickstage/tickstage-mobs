@@ -12,17 +12,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BehaviorConfigTest {
     private BehaviorTree tree(String root) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {guard: {entity: HUSK, behavior: " + root + "}}")
+        return MobCatalog.parse("mobs: {guard: {entity: HUSK, behavior: " + root + "}}")
                 .mobs().get("guard").behavior();
     }
 
     @Test void absentByDefault() throws Exception {
-        assertNull(CatalogReader.parse("mobs: {guard: {entity: HUSK}}").mobs().get("guard").behavior());
+        assertNull(MobCatalog.parse("mobs: {guard: {entity: HUSK}}").mobs().get("guard").behavior());
         assertEquals(new BehaviorTree.Action("approach"), tree("{action: approach}"));
     }
 
     @Test void nestedGuardsAndChoicesRetainAuthoredOrder() throws Exception {
-        var behavior = CatalogReader.parse("""
+        var behavior = MobCatalog.parse("""
                 mobs:
                   guard:
                     entity: HUSK

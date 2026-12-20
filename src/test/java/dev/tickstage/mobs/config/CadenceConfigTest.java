@@ -1,8 +1,6 @@
 package dev.tickstage.mobs.config;
 
-import java.util.List;
 import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.entity.EntityType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -11,22 +9,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CadenceConfigTest {
     private CadenceSpec cadence(String section) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {a: {entity: HUSK, sight: 12, leash: 25, cadence: " + section + "}}")
+        return MobCatalog.parse("mobs: {a: {entity: HUSK, sight: 12, leash: 25, cadence: " + section + "}}")
                 .mobs().get("a").cadence();
     }
 
-    @Test void oldConstructorAndMissingFieldsUseTemplateLeash() throws Exception {
-        var old = new MobTemplate("a", "a", EntityType.HUSK, 20, 1, 4, 2.5, 20, 12,
-                25, 60, 0.05, 1.25, List.of(), List.of());
-        assertEquals(new CadenceSpec(15, 60, 25), old.cadence());
-        assertEquals(old.cadence(), cadence("{}"));
+    @Test void missingFieldsUseTemplateLeash() throws Exception {
+        var template = MobCatalog.parse("mobs: {a: {entity: HUSK, sight: 12, leash: 25}}").mobs().get("a");
+        assertEquals(new CadenceSpec(15, 60, 25), template.cadence());
+        assertEquals(template.cadence(), cadence("{}"));
         assertEquals(new CadenceSpec(100, 100, 25), cadence("{idleTicks: 100}"));
         assertEquals(new CadenceSpec(15, 60, 48),
-                CatalogReader.parse("mobs: {a: {entity: HUSK, sight: 48}}").mobs().get("a").cadence());
+                MobCatalog.parse("mobs: {a: {entity: HUSK, sight: 48}}").mobs().get("a").cadence());
     }
 
     @Test void inheritanceUsesChildLeashAndReplacesWholeSection() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   base: {entity: HUSK, cadence: {idleTicks: 20, sleepTicks: 200}}
                   scout: {extends: base, leash: 99.5}

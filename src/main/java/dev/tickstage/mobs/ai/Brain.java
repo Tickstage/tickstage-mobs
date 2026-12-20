@@ -65,6 +65,7 @@ public final class Brain {
 
     public State state() { return state; }
     public UUID target() { return target; }
+    public double threat(UUID id) { return threat.getOrDefault(id, 0.0); }
     public Map<UUID, Double> threat() { return Map.copyOf(threat); }
 
     public void damage(long tick, UUID attacker, double actualDamage) {

@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MovementModeTest {
     private Movement movement(String type, String options) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {a: {entity: " + type + ", movement: {" + options + "}}}")
+        return MobCatalog.parse("mobs: {a: {entity: " + type + ", movement: {" + options + "}}}")
                 .mobs().get("a").movement();
     }
 
@@ -26,7 +26,7 @@ class MovementModeTest {
     @ParameterizedTest
     @CsvSource({"BLAZE,fly", "GUARDIAN,swim", "DROWNED,swim"})
     void specialistModesAreRequiredForTemplatesButNotSpawnSources(String type, String mode) throws Exception {
-        var result = CatalogReader.parse("""
+        var result = MobCatalog.parse("""
                 mobs:
                   a: {entity: %s, movement: {mode: %s}}
                   b: {entity: HUSK}
@@ -35,7 +35,7 @@ class MovementModeTest {
                 """.formatted(type, mode, type));
         assertEquals(EntityType.valueOf(type), result.natural().get("source").source());
         assertEquals(new Movement(0, 60, false, 10, mode, 0), result.mobs().get("a").movement());
-        assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse("mobs: {a: {entity: " + type + "}}"));
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse("mobs: {a: {entity: " + type + "}}"));
         assertThrows(InvalidConfigurationException.class, () -> movement(type, ""));
         assertThrows(InvalidConfigurationException.class, () -> movement(type, "mode: ground"));
         assertThrows(InvalidConfigurationException.class,
@@ -48,10 +48,10 @@ class MovementModeTest {
                   parent: {entity: BLAZE, movement: {mode: fly, hoverHeight: 1.5}}
                   child: {extends: parent, entity: SKELETON}
                 """;
-        assertEquals(1.5, CatalogReader.parse(source).mobs().get("child").movement().hoverHeight());
-        assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        assertEquals(1.5, MobCatalog.parse(source).mobs().get("child").movement().hoverHeight());
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 source + "  drowned: {extends: parent, entity: DROWNED}\n"));
-        assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 source + "  derived: {extends: parent, movement: {repathTicks: 20}}\n"));
     }
 

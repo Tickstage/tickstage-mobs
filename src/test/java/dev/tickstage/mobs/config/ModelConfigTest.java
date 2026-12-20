@@ -10,11 +10,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelConfigTest {
     private ModelSpec model(String options) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {a: {entity: HUSK, model: " + options + "}}").mobs().get("a").model();
+        return MobCatalog.parse("mobs: {a: {entity: HUSK, model: " + options + "}}").mobs().get("a").model();
     }
 
     @Test void modelIsOptionalAndChildCanReplaceAllAnimations() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   plain: {entity: HUSK}
                   guard:
@@ -40,6 +40,13 @@ class ModelConfigTest {
         assertEquals(guard, mobs.get("copy").model());
         assertEquals(new ModelSpec("2guard", Map.of()), mobs.get("other").model());
         assertEquals(new ModelSpec("123", Map.of()), model("{id: '123', animations: {}}"));
+    }
+
+    @Test void explicitProviderPreservesTheLegacyDefault() throws Exception {
+        assertEquals("modelengine", model("{id: guard}").provider());
+        assertEquals("tickstage", model("{id: guard, provider: tickstage}").provider());
+        assertThrows(InvalidConfigurationException.class, () -> model("{id: guard, provider: missing}"));
+        assertThrows(InvalidConfigurationException.class, () -> model("{id: guard, provider: tickstage, yawOffset: 15}"));
     }
 
     @Test void nativeYawIsDefaultAndOffsetsAllowBothEndpoints() throws Exception {

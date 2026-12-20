@@ -2,7 +2,6 @@ package dev.tickstage.mobs.config;
 
 import dev.tickstage.mobs.ai.BehaviorTree;
 import dev.tickstage.mobs.ai.Weights;
-import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -10,71 +9,52 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.bukkit.Material;
-import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.EntityType;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.error.YAMLException;
-import org.yaml.snakeyaml.nodes.MappingNode;
-import org.yaml.snakeyaml.nodes.Node;
-import org.yaml.snakeyaml.nodes.ScalarNode;
-import org.yaml.snakeyaml.nodes.SequenceNode;
-import org.yaml.snakeyaml.nodes.Tag;
 
 record CatalogReader(String path, Map<?, ?> values) {
     private static final Set<EntityType> SUPPORTED = Set.of(EntityType.ZOMBIE, EntityType.HUSK,
             EntityType.VINDICATOR, EntityType.SKELETON, EntityType.WITHER_SKELETON,
             EntityType.BLAZE, EntityType.GUARDIAN, EntityType.DROWNED);
 
-    static MobCatalog parse(String source) throws InvalidConfigurationException {
-        try {
-            checkNode(new Yaml().compose(new StringReader(source)), "root");
-            YamlConfiguration yaml = new YamlConfiguration();
-            yaml.options().pathSeparator('/').parseComments(false);
-            yaml.loadFromString(source);
-            var root = new CatalogReader("root", yaml.getValues(false));
-            root.keys("mobs", "spawns", "natural", "lootTables", "budget");
-            var lootTables = root.lootTables();
-            var mobs = new LinkedHashMap<String, MobTemplate>();
-            var templates = root.child("mobs");
-            if (templates.values.isEmpty()) throw root.bad("mobs", "expected at least one template");
-            for (Object key : templates.values.keySet()) {
-                String id = key.toString();
-                mobs.put(templates.id(id, id), templates.resolve(id).mob(id, lootTables));
-            }
-            for (var mob : mobs.values()) for (var phase : mob.phases()) {
-                if (phase.guard().isEmpty()) continue;
-                var guard = mobs.get(phase.guard());
-                if (guard == null || guard.phases().stream().anyMatch(g -> !g.guard().isEmpty()))
-                    throw templates.bad(mob.id() + ".phases", "unknown or nested guard " + phase.guard());
-            }
-            var spawns = new LinkedHashMap<String, SpawnPoint>();
-            if (root.values.containsKey("spawns")) {
-                var points = root.child("spawns");
-                for (Object key : points.values.keySet()) {
-                    String id = key.toString();
-                    spawns.put(points.id(id, id), points.child(id).spawn(id, mobs));
-                }
-            }
-            var natural = new LinkedHashMap<String, NaturalRule>();
-            if (root.values.containsKey("natural")) {
-                var rules = root.child("natural");
-                record Source(String world, EntityType type) {}
-                var sources = new LinkedHashMap<Source, String>();
-                for (Object key : rules.values.keySet()) {
-                    String id = rules.id(key.toString(), key.toString());
-                    var row = rules.child(id);
-                    var rule = row.naturalRule(id, mobs);
-                    String other = sources.putIfAbsent(new Source(rule.world(), rule.source()), id);
-                    if (other != null) throw row.bad("source", "same world and source as " + other);
-                    natural.put(id, rule);
-                }
-            }
-            return new MobCatalog(mobs, spawns, natural, lootTables, root.budget());
-        } catch (IllegalArgumentException | YAMLException e) {
-            throw new InvalidConfigurationException(e.getMessage(), e);
+    MobCatalog catalog() {
+        keys("mobs", "spawns", "natural", "lootTables", "budget");
+        var lootTables = lootTables();
+        var mobs = new LinkedHashMap<String, MobTemplate>();
+        var templates = child("mobs");
+        if (templates.values.isEmpty()) throw bad("mobs", "expected at least one template");
+        for (Object key : templates.values.keySet()) {
+            String id = key.toString();
+            mobs.put(templates.id(id, id), templates.resolve(id).mob(id, lootTables));
         }
+        for (var mob : mobs.values()) for (var phase : mob.phases()) {
+            if (phase.summon() == null) continue;
+            var child = mobs.get(phase.summon().mob());
+            if (child == null || child.phases().stream().anyMatch(g -> g.summon() != null))
+                throw templates.bad(mob.id() + ".phases", "unknown or nested summon " + phase.summon().mob());
+        }
+        var spawns = new LinkedHashMap<String, SpawnPoint>();
+        if (values.containsKey("spawns")) {
+            var points = child("spawns");
+            for (Object key : points.values.keySet()) {
+                String id = key.toString();
+                spawns.put(points.id(id, id), points.child(id).spawn(id, mobs));
+            }
+        }
+        var natural = new LinkedHashMap<String, NaturalRule>();
+        if (values.containsKey("natural")) {
+            var rules = child("natural");
+            record Source(String world, EntityType type) {}
+            var sources = new LinkedHashMap<Source, String>();
+            for (Object key : rules.values.keySet()) {
+                String id = rules.id(key.toString(), key.toString());
+                var row = rules.child(id);
+                var rule = row.naturalRule(id, mobs);
+                String other = sources.putIfAbsent(new Source(rule.world(), rule.source()), id);
+                if (other != null) throw row.bad("source", "same world and source as " + other);
+                natural.put(id, rule);
+            }
+        }
+        return new MobCatalog(mobs, spawns, natural, lootTables, budget());
     }
 
     private DecisionLimits budget() {
@@ -83,28 +63,6 @@ record CatalogReader(String path, Map<?, ?> values) {
         row.keys("maxDecisions", "maxMicros");
         return new DecisionLimits(row.integer("maxDecisions", DecisionLimits.DEFAULT.maxDecisions(), 1, 512),
                 row.integer("maxMicros", DecisionLimits.DEFAULT.maxMicros(), 0, 50000));
-    }
-
-    private static void checkNode(Node node, String path) {
-        if (node == null || node.getAnchor() != null) {
-            throw new IllegalArgumentException(path + ": expected YAML without anchors");
-        }
-        if (node instanceof MappingNode map && node.getTag().equals(Tag.MAP)) {
-            Set<String> keys = new HashSet<>();
-            for (var entry : map.getValue()) {
-                if (!(entry.getKeyNode() instanceof ScalarNode key) || !Tag.STR.equals(key.getTag())
-                        || key.getValue().isBlank() || key.getValue().contains("/") || key.getValue().equals("==")) {
-                    throw new IllegalArgumentException(path + ": expected a text key");
-                }
-                if (!keys.add(key.getValue())) throw new IllegalArgumentException(path + ": duplicate key " + key.getValue());
-                checkNode(entry.getValueNode(), path + "." + key.getValue());
-            }
-        } else if (node instanceof SequenceNode seq && node.getTag().equals(Tag.SEQ)) {
-            int index = 0;
-            for (Node item : seq.getValue()) checkNode(item, path + "[" + index++ + "]");
-        } else if (!(node instanceof ScalarNode) || !Set.of(Tag.STR, Tag.INT, Tag.FLOAT, Tag.BOOL).contains(node.getTag())) {
-            throw new IllegalArgumentException(path + ": unexpected value or null");
-        }
     }
 
     private CatalogReader resolve(String id) {
@@ -201,10 +159,10 @@ record CatalogReader(String path, Map<?, ?> values) {
         var phases = new ArrayList<Phase>();
         var ids = new HashSet<String>();
         if (!values.containsKey("phases")) {
-            phases.add(new Phase("default", 1, 1, "", 1, 0, "enemy", baseWeights));
+            phases.add(new Phase("default", 1, baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "skill", "skillLevel", "skillRange", "target", "weights", "skills", "scale", "staggerTicks", "guard", "breakDamage", "breakImmunityTicks");
+                phase.keys("id", "threshold", "speedMultiplier", "weights", "skills", "scale", "summon", "fx");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -236,9 +194,51 @@ record CatalogReader(String path, Map<?, ?> values) {
     private CombatSpec combat() {
         if (!values.containsKey("combat")) return CombatSpec.DEFAULT;
         var row = child("combat");
-        row.keys("windupTicks", "recoveryTicks", "spawnEffect", "deathEffect");
+        row.keys("windupTicks", "recoveryTicks", "spawnEffect", "deathEffect", "modifiers", "cues");
         return new CombatSpec(row.integer("windupTicks", 0, 0, 200), row.integer("recoveryTicks", 0, 0, 200),
-                row.flag("spawnEffect"), row.flag("deathEffect"));
+                row.flag("spawnEffect"), row.flag("deathEffect"),
+                row.values.containsKey("modifiers") ? row.boundedRows("modifiers", 16).stream().map(CatalogReader::modifier).toList() : List.of(),
+                row.values.containsKey("cues") ? row.boundedRows("cues", 64).stream().map(CatalogReader::cue).toList() : List.of());
+    }
+
+    private CombatSpec.Modifier modifier() {
+        keys("event", "source", "conditions", "multiplier", "stacks", "perStack", "cap");
+        String stacks = optionalId("stacks");
+        if (stacks.isEmpty()) {
+            if (values.containsKey("perStack") || values.containsKey("cap")) throw bad("stacks", "required by stack scaling");
+            if (!values.containsKey("multiplier")) throw bad("multiplier", "expected multiplier or stacks");
+        } else if (!values.containsKey("perStack")) throw bad("perStack", "required by stacks");
+        return new CombatSpec.Modifier(choice("event", Set.of("incoming", "melee")),
+                values.containsKey("source") ? choice("source", Set.of("any", "player", "mob", "environment")) : "any",
+                conditions(false), number("multiplier", 1, 0, 16), stacks, number("perStack", 0, -16, 16), integer("cap", 100, 1, 100));
+    }
+
+    private String sound(String key) {
+        String sound = optionalText(key);
+        if (!sound.isEmpty() && !sound.matches("(?:[a-z0-9_.-]+:)?[a-z0-9_./-]{1,96}")) throw bad(key, "invalid sound");
+        return sound;
+    }
+
+    private CombatSpec.Cue cue() {
+        keys("event", "id", "text", "subtitle", "channel", "sound", "endSound", "pitch", "range", "color", "progress");
+        String event = choice("event", Set.of("idle", "cast", "release", "phase", "break", "victory", "link", "stacks"));
+        String id = optionalId("id");
+        if (Set.of("stacks", "link").contains(event) && id.isEmpty()) throw bad("id", "required");
+        if (!id.isEmpty() && Set.of("idle", "victory", "break").contains(event)) throw bad("id", "unexpected id");
+        if (!event.equals("link") && (values.containsKey("color") || values.containsKey("range")))
+            throw bad("event", "range and color require link");
+        if (values.containsKey("progress") && !event.equals("cast")) throw bad("progress", "expected cast");
+        if (values.containsKey("endSound") && !Set.of("link", "stacks").contains(event)) throw bad("endSound", "expected link or stacks");
+        String channel = values.containsKey("channel") ? choice("channel", Set.of("bar", "chat", "title")) : switch (event) {
+            case "phase", "release" -> "chat";
+            case "victory" -> "title";
+            default -> "bar";
+        };
+        if (values.containsKey("subtitle") && !channel.equals("title")) throw bad("subtitle", "expected title");
+        if (!event.equals("link") && !values.containsKey("text") && !values.containsKey("sound")) throw bad("text", "expected text or sound");
+        return new CombatSpec.Cue(event, id, optionalText("text"), optionalText("subtitle"), channel, sound("sound"),
+                sound("endSound"), (float) number("pitch", 1, 0.01, 2), number("range", 10, .1, 64),
+                integer("color", 0xffffff, 0, 0xffffff), flag("progress"));
     }
 
     private Awareness awareness(String faction, double sight, double leash) {
@@ -297,17 +297,32 @@ record CatalogReader(String path, Map<?, ?> values) {
     private BossSpec boss() {
         if (!values.containsKey("boss")) return null;
         var row = child("boss");
-        row.keys("pool", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks");
+        row.keys("pool", "room", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks",
+                "equipment", "knockbackResistance");
+        var gear = new LinkedHashMap<org.bukkit.inventory.EquipmentSlot, Material>();
+        if (row.values.containsKey("equipment")) {
+            var equipment = row.child("equipment");
+            equipment.keys("head", "chest", "legs", "feet", "hand", "off_hand");
+            for (var key : equipment.values.keySet()) {
+                var material = equipment.enumeration(key.toString(), Material.class);
+                if (material.name().startsWith("LEGACY_") || material == Material.AIR)
+                    throw equipment.bad(key.toString(), "expected equipment item");
+                gear.put(org.bukkit.inventory.EquipmentSlot.valueOf(key.toString().toUpperCase(java.util.Locale.ROOT)), material);
+            }
+        }
         String pool = row.values.containsKey("pool") ? row.id("pool", row.text("pool", null)) : "";
-        return new BossSpec(pool, row.number("shield", 0, 0, 1024), row.integer("enrageTicks", 0, 0, 72000),
+        String room = row.values.containsKey("room") ? row.id("room", row.text("room", null)) : "";
+        if (!room.isEmpty() && pool.isEmpty()) throw row.bad("room", "requires pool");
+        return new BossSpec(pool, room, row.number("shield", 0, 0, 1024), row.integer("enrageTicks", 0, 0, 72000),
                 row.number("enrageDamage", 1.5, 1, 10), row.number("enrageSpeed", 1.2, 1, 3),
-                row.integer("wipeTicks", 100, 5, 72000));
+                row.integer("wipeTicks", 100, 5, 72000),
+                gear, row.values.containsKey("knockbackResistance") ? row.number("knockbackResistance", 0, 0, 1) : null);
     }
 
     private ModelSpec model() {
         if (!values.containsKey("model")) return null;
         var row = child("model");
-        row.keys("id", "animations", "yawOffset");
+        row.keys("id", "animations", "yawOffset", "provider");
         String id = row.text("id", null);
         if (!id.matches("[a-z0-9_][a-z0-9_.-]{0,95}")) throw row.bad("id", "invalid model id");
         var animations = new LinkedHashMap<String, String>();
@@ -321,7 +336,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                 animations.put(action, name);
             }
         }
-        return new ModelSpec(id, animations, row.number("yawOffset", 0, -180, 180));
+        return new ModelSpec(id, animations, row.number("yawOffset", 0, -180, 180), row.text("provider", "modelengine"));
     }
 
     private Squad squad() {
@@ -361,10 +376,19 @@ record CatalogReader(String path, Map<?, ?> values) {
         return value;
     }
 
-    private BehaviorTree.Condition condition() {
+    private List<BehaviorTree.Condition> conditions(boolean hit) {
+        if (!values.containsKey("conditions")) return List.of();
+        return boundedRows("conditions", 8).stream().map(test -> test.condition(true, hit)).toList();
+    }
+
+    private BehaviorTree.Condition condition(boolean rule, boolean hit) {
         keys("field", "op", "value");
         String field = text("field", null);
-        if (!FIELDS.contains(field) && !variable(field)) throw bad("field", "unknown observation or invalid variable name");
+        if (rule && field.startsWith("targetStacks.")) id("field", field.substring("targetStacks.".length()));
+        else if (rule && field.startsWith("summonDistance.")) id("field", field.substring("summonDistance.".length()));
+        else if (!FIELDS.contains(field) && !variable(field) && !(rule && Set.of("phaseIndex", "summonCount", "ownerDistance", "targetHealth", "threat").contains(field))
+                && !(hit && (field.equals("damage") || field.equals("attackerDistance"))))
+            throw bad("field", "unknown observation or invalid variable name");
         return new BehaviorTree.Condition(field, choice("op", OPERATORS),
                 number("value", null, -Double.MAX_VALUE, Double.MAX_VALUE));
     }
@@ -379,22 +403,44 @@ record CatalogReader(String path, Map<?, ?> values) {
         if (!values.containsKey("rules")) return List.of();
         var result = new ArrayList<EventRule>();
         for (var row : boundedRows("rules", 32)) {
-            row.keys("event", "conditions", "actions", "cooldownTicks");
+            row.keys("event", "conditions", "actions", "cooldownTicks", "trigger");
             String event = row.text("event", null);
             if (!event.equals("pulse") && !EVENTS.contains(event)) throw row.bad("event", "unknown event " + event);
-            var conditions = new ArrayList<BehaviorTree.Condition>();
-            if (row.values.containsKey("conditions")) {
-                for (var test : row.boundedRows("conditions", 8)) conditions.add(test.condition());
+            boolean hit = event.equals("damaged");
+            var conditions = row.conditions(hit);
+            int cooldown = row.integer("cooldownTicks", 0, 0, 72000);
+            EventRule.Trigger trigger = null;
+            if (row.values.containsKey("trigger")) {
+                if (event.equals("engage") && row.values.containsKey("cooldownTicks"))
+                    throw row.bad("cooldownTicks", "engage only runs once");
+                if (event.equals("pulse") && cooldown == 0) throw row.bad("cooldownTicks", "required for pulse");
+                var item = row.child("trigger");
+                String target = item.choice("target", Set.of("home", "self", "attacker", "target", "participant"));
+                EventRule.Selection selection = null;
+                if (target.equals("participant")) {
+                    item.keys("skill", "level", "target", "sort", "rank", "minRange", "range", "filters");
+                    double range = item.number("range", 64, .1, 64);
+                    var filters = item.values.containsKey("filters") ? item.boundedRows("filters", 8).stream()
+                            .map(test -> test.condition(true, false)).toList() : List.<BehaviorTree.Condition>of();
+                    selection = new EventRule.Selection(item.values.containsKey("sort")
+                            ? item.choice("sort", Set.of("nearest", "farthest", "lowestHealth", "threat")) : "nearest",
+                            item.integer("rank", 1, 1, 16), item.number("minRange", 0, 0, range), range, filters);
+                } else item.keys("skill", "level", "target", "x", "z");
+                if (!hit && target.equals("attacker")) throw item.bad("target", "attacker requires damaged");
+                if (!target.equals("home") && (item.values.containsKey("x") || item.values.containsKey("z")))
+                    throw item.bad("target", "offsets require home");
+                trigger = new EventRule.Trigger(item.id("skill", item.text("skill", null)),
+                        item.integer("level", 1, 1, 1000), target, item.number("x", 0, -64, 64), item.number("z", 0, -64, 64), selection);
             }
             var actions = new ArrayList<EventRule.Write>();
-            for (var action : row.boundedRows("actions", 8)) {
+            if (trigger == null || row.values.containsKey("actions")) for (var action : row.boundedRows("actions", 8)) {
                 action.keys("op", "key", "value");
                 String key = action.text("key", null);
                 if (!variable(key)) throw action.bad("key", "expected a mob, combat or phase variable");
                 actions.add(new EventRule.Write(action.choice("op", WRITE_OPS), key,
                         action.number("value", null, -Double.MAX_VALUE, Double.MAX_VALUE)));
             }
-            result.add(new EventRule(event, conditions, actions, row.integer("cooldownTicks", 0, 0, 72000)));
+            result.add(new EventRule(event, conditions, actions, cooldown, trigger));
         }
         return result;
     }
@@ -409,7 +455,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             if (row.values.size() != 1) throw new IllegalArgumentException(row.path + ": expected exactly one node key");
             String key = row.values.keySet().iterator().next().toString();
             if (guard) return switch (key) {
-                case "condition" -> row.child(key).condition();
+                case "condition" -> row.child(key).condition(false, false);
                 case "event" -> new BehaviorTree.Event(row.choice(key, EVENTS));
                 default -> throw row.bad(key, "expected condition or event before the final sequence node");
             };
@@ -469,28 +515,18 @@ record CatalogReader(String path, Map<?, ?> values) {
     private Phase phase(String name, double threshold, double sight, Weights baseWeights) {
         double speed = number("speedMultiplier", 1, 0.05, 5);
         double scale = number("scale", 1, 0.25, 4);
-        int stagger = values.containsKey("staggerTicks") ? integer("staggerTicks", 0, 1, 1200) : 0;
-        if (stagger == 0 && (values.containsKey("breakDamage") || values.containsKey("breakImmunityTicks")))
-            throw bad("staggerTicks", "required by break settings");
-        double damage = values.containsKey("breakDamage") ? number("breakDamage", null, Double.MIN_VALUE, Double.MAX_VALUE) : 0;
-        int immunity = integer("breakImmunityTicks", 0, 0, 1200);
-        String guard = optionalId("guard");
-        Weights merged = weights(baseWeights);
-        boolean hasSkill = values.containsKey("skill");
-        boolean hasOptions = values.containsKey("skillLevel") || values.containsKey("skillRange")
-                || values.containsKey("target");
-        if (values.containsKey("skills")) {
-            if (hasSkill || hasOptions) throw bad("skills", "cannot combine with skill, skillLevel, skillRange or target");
-            return new Phase(name, threshold, speed, "", 1, 0, "enemy", merged, skills(sight), scale, stagger, guard, damage, immunity);
+        Phase.Summon summon = null;
+        if (values.containsKey("summon")) {
+            var child = child("summon");
+            child.keys("mob", "count", "radius");
+            summon = new Phase.Summon(child.id("mob", child.text("mob", null)),
+                    child.integer("count", 1, 1, dev.tickstage.mobs.ai.Summons.MAX_CHILDREN),
+                    child.number("radius", 3, 1, 32));
         }
-        if (!hasSkill && hasOptions) throw bad("skill", "required for skillLevel, skillRange or target");
-        if (!hasSkill && stagger > 0) throw bad("staggerTicks", "requires skill or skills");
-        String skill = hasSkill ? id("skill", text("skill", null)) : "";
-        int level = integer("skillLevel", 1, 1, 1000);
-        double reach = hasSkill ? range("skillRange", sight) : 0;
-        String target = target();
-        List<SkillRule> rules = hasSkill ? List.of(new SkillRule(skill, level, target, 0, reach, 0, 0, 0, 1, "", 0)) : List.of();
-        return new Phase(name, threshold, speed, skill, level, reach, target, merged, rules, scale, stagger, guard, damage, immunity);
+        String fx = optionalText("fx");
+        if (!fx.isEmpty() && !fx.matches("[a-z0-9_]{1,96}")) throw bad("fx", "invalid effect id");
+        return new Phase(name, threshold, speed, weights(baseWeights),
+                values.containsKey("skills") ? skills(sight) : List.of(), scale, summon, fx);
     }
 
     private List<SkillRule> skills(double sight) {
@@ -519,7 +555,12 @@ record CatalogReader(String path, Map<?, ?> values) {
 
     private SkillRule skill(double sight) {
         keys("id", "level", "target", "minRange", "range", "priority", "intervalTicks", "minHealth", "maxHealth",
-                "after", "windowTicks");
+                "after", "windowTicks", "conditions", "staggerTicks", "breakDamage", "breakImmunityTicks");
+        int stagger = values.containsKey("staggerTicks") ? integer("staggerTicks", 0, 1, 1200) : 0;
+        if (stagger == 0 && (values.containsKey("breakDamage") || values.containsKey("breakImmunityTicks")))
+            throw bad("staggerTicks", "required by break settings");
+        double damage = values.containsKey("breakDamage") ? number("breakDamage", null, Double.MIN_VALUE, Double.MAX_VALUE) : 0;
+        int immunity = integer("breakImmunityTicks", 0, 0, 1200);
         double range = range("range", sight);
         double minHealth = number("minHealth", 0, 0, 1);
         String after = values.containsKey("after") ? id("after", text("after", null)) : "";
@@ -528,7 +569,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         return new SkillRule(id("id", text("id", null)), integer("level", 1, 1, 1000), target(),
                 number("minRange", 0, 0, range), range, integer("priority", 0, 0, 100),
                 integer("intervalTicks", 0, 0, 72000), minHealth, number("maxHealth", 1, minHealth, 1),
-                after, after.isEmpty() ? 0 : integer("windowTicks", 0, 1, 72000));
+                after, after.isEmpty() ? 0 : integer("windowTicks", 0, 1, 72000), conditions(false), stagger, damage, immunity);
     }
 
     private double range(String key, double sight) {
@@ -594,7 +635,6 @@ record CatalogReader(String path, Map<?, ?> values) {
 
     private CatalogReader child(String key) {
         Object value = values.get(key);
-        if (value instanceof ConfigurationSection section) value = section.getValues(false);
         if (value instanceof Map<?, ?> map) return new CatalogReader(path + "." + key, map);
         throw bad(key, "expected a mapping");
     }
@@ -616,6 +656,10 @@ record CatalogReader(String path, Map<?, ?> values) {
         for (Object key : values.keySet()) {
             if (!fields.contains(key)) throw bad(key.toString(), "unknown field");
         }
+    }
+
+    private String optionalText(String key) {
+        return values.containsKey(key) ? text(key, null) : "";
     }
 
     private String text(String key, String fallback) {

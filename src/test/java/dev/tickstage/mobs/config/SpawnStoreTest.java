@@ -23,6 +23,21 @@ class SpawnStoreTest {
         return scheduler.tick(tick, p -> true, p -> 0, p -> true);
     }
 
+    @Test void checkpointKeepsCountdownAtCaptureTime() throws IOException {
+        var file = directory.resolve("spawn-state.tsv");
+        var store = new SpawnStore(file);
+        var source = scheduler(1);
+        store.load(source, 0);
+        assertEquals(1, spawn(source, 0));
+        var checkpoint = store.snapshot(source, 80);
+        assertEquals(1, spawn(source, 100));
+        checkpoint.write();
+        var next = scheduler(1);
+        new SpawnStore(file).load(next, 0);
+        assertEquals(0, spawn(next, 19));
+        assertEquals(1, spawn(next, 20));
+    }
+
     @Test void restartUsesRemainingDelayAndIgnoresUnrelatedPoints() throws IOException {
         var file = directory.resolve("nested/spawn-state.tsv");
         var writer = new SpawnStore(file);

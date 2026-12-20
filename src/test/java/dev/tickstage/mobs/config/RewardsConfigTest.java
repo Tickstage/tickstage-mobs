@@ -15,7 +15,7 @@ class RewardsConfigTest {
     private static final String BASE = "mobs: {a: {entity: HUSK}}\n";
 
     @Test void inheritedPersonalRewardsAndGroundDropsCoexist() throws Exception {
-        var catalog = CatalogReader.parse("""
+        var catalog = MobCatalog.parse("""
                 mobs:
                   base:
                     entity: HUSK
@@ -44,7 +44,7 @@ class RewardsConfigTest {
     }
 
     @Test void validatesStackLimitEvenForUnreferencedTable() throws Exception {
-        var catalog = CatalogReader.parse(BASE + "lootTables: {unused: [{id: blade, material: IRON_SWORD, amount: 2}]}");
+        var catalog = MobCatalog.parse(BASE + "lootTables: {unused: [{id: blade, material: IRON_SWORD, amount: 2}]}");
         assertNull(catalog.mobs().get("a").rewards());
         var error = assertThrows(InvalidConfigurationException.class, () -> catalog.validateItems(material -> 1));
         assertTrue(error.getMessage().contains("lootTables.unused[0]"));
@@ -54,9 +54,9 @@ class RewardsConfigTest {
         String entries = IntStream.range(0, 64).mapToObj(i -> "{id: r" + i + ", material: PAPER}")
                 .collect(Collectors.joining(", "));
         String start = BASE + "lootTables: {t: [" + entries;
-        assertEquals(64, CatalogReader.parse(start + "]}").lootTables().get("t").size());
+        assertEquals(64, MobCatalog.parse(start + "]}").lootTables().get("t").size());
         assertThrows(InvalidConfigurationException.class,
-                () -> CatalogReader.parse(start + ", {id: extra, material: PAPER}]}"));
+                () -> MobCatalog.parse(start + ", {id: extra, material: PAPER}]}"));
     }
 
     @ParameterizedTest
@@ -78,7 +78,7 @@ class RewardsConfigTest {
             "{t: [{id: r, material: PAPER, rarity: 1}]} | t[0].rarity"
     })
     void malformedTable(String tables, String path) {
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(BASE + "lootTables: " + tables));
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(BASE + "lootTables: " + tables));
         assertTrue(error.getMessage().contains(path), error::getMessage);
     }
 
@@ -94,7 +94,7 @@ class RewardsConfigTest {
             "{table: t, minshare: 1} | rewards.minshare"
     })
     void malformedReference(String rewards, String path) {
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 "mobs: {a: {entity: HUSK, rewards: " + rewards + "}}\nlootTables: {t: [{id: r, material: PAPER}]}"));
         assertTrue(error.getMessage().contains("a." + path), error::getMessage);
     }

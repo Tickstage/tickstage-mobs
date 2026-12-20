@@ -17,7 +17,7 @@ class MobCatalogTest {
     @TempDir Path dir;
 
     private MobCatalog load(String text) throws Exception {
-        return MobCatalog.load(Files.writeString(dir.resolve("mobs.yml"), text).toFile());
+        return CatalogFiles.load(Files.writeString(dir.resolve("mobs.yml"), text).toFile());
     }
 
     @Test void defaultsAndOptionalSpawn() throws Exception {
@@ -26,13 +26,13 @@ class MobCatalogTest {
                   demo:guard.v1:
                     entity: VINDICATOR
                     phases:
-                      - {id: start, skill: "demo:first", skillLevel: 4}
+                      - {id: start, skills: [{id: "demo:first", level: 4}]}
                 spawns:
                   gate: {mob: 'demo:guard.v1', world: world, x: 0, y: 75, z: 2.5}
                 """);
         var mob = result.mobs().get("demo:guard.v1");
-        assertEquals("demo:first", mob.phases().getFirst().skill());
-        assertEquals(4, mob.phases().getFirst().skillLevel());
+        assertEquals("demo:first", mob.phases().getFirst().skills().getFirst().id());
+        assertEquals(4, mob.phases().getFirst().skills().getFirst().level());
         assertEquals(20, mob.health());
         assertEquals(EntityType.VINDICATOR, mob.entity());
         assertEquals(new SpawnPoint("gate", mob.id(), "world", 0, 75, 2.5, 200, 1, 32),
@@ -45,9 +45,7 @@ class MobCatalogTest {
         var mob = load("mobs: {test: {entity: ZOMBIE}}").mobs().get("test");
         assertEquals(1, mob.phases().size());
         assertEquals(1, mob.phases().getFirst().threshold());
-        assertTrue(mob.phases().getFirst().skill().isEmpty());
-        assertEquals(0, mob.phases().getFirst().skillRange());
-        assertEquals("enemy", mob.phases().getFirst().target());
+        assertTrue(mob.phases().getFirst().skills().isEmpty());
         assertEquals(Weights.DEFAULT, mob.phases().getFirst().weights());
         assertEquals("neutral", mob.faction());
         assertFalse(mob.bossBar());
@@ -86,15 +84,15 @@ class MobCatalogTest {
                     bossBar: true
                     assistRadius: 8
                     phases:
-                      - {id: first, skill: crystal, target: point}
-                      - {id: next, threshold: 0.2, skill: recover, target: self}
+                      - {id: first, skills: [{id: crystal, target: point}]}
+                      - {id: next, threshold: 0.2, skills: [{id: recover, target: self}]}
                 """).mobs().get("demo");
         assertEquals("ruins", mob.faction());
         assertEquals(4.5, mob.keepDistance());
         assertTrue(mob.bossBar());
         assertEquals(8, mob.assistRadius());
-        assertEquals("point", mob.phases().getFirst().target());
-        assertEquals("self", mob.phases().getLast().target());
+        assertEquals("point", mob.phases().getFirst().skills().getFirst().target());
+        assertEquals("self", mob.phases().getLast().skills().getFirst().target());
     }
 
     @Test void shippedConfigWorksWithAndWithoutOptionalSpawn() throws Exception {
@@ -133,8 +131,8 @@ class MobCatalogTest {
             "mobs: {guard: {entity: HUSK, bossBar: 42}} | guard.bossBar",
             "mobs: {guard: {entity: HUSK, keepDistance: 19}} | guard.keepDistance",
             "mobs: {guard: {entity: HUSK, assistRadius: 2.5}} | guard.assistRadius",
-            "mobs: {guard: {entity: HUSK, phases: [{id: a, skill: crystal, target: fish}]}} | phases[0].target",
-            "mobs: {guard: {entity: HUSK, phases: [{id: a, target: self}]}} | phases[0].skill",
+            "mobs: {guard: {entity: HUSK, phases: [{id: a, skills: [{id: crystal, target: fish}]}]}} | phases[0].skills[0].target",
+            "mobs: {guard: {entity: HUSK, phases: [{id: a, target: self}]}} | phases[0].target",
             "mobs: {guard: {entity: HUSK, entity: ZOMBIE}} | duplicate key",
             "mobs: {guard: {entity: HUSK}, guard: {entity: ZOMBIE}} | duplicate key",
             "mobs: {guard: {entity: ARMOR_STAND}} | guard.entity",

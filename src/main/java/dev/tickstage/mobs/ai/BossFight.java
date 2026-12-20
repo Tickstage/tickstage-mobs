@@ -9,7 +9,7 @@ import java.util.UUID;
 public final class BossFight {
     private final Set<UUID> members = new LinkedHashSet<>();
     private Set<UUID> snapshot = Set.of();
-    private final Set<String> guards = new LinkedHashSet<>();
+    private final Set<String> summonedPhases = new LinkedHashSet<>();
     private long started = -1;
     private long absentSince = -1;
     private double spent;
@@ -40,11 +40,16 @@ public final class BossFight {
     public void damage(long tick, double finalDamage, double victimMaxHealth) {
         if (!Double.isFinite(finalDamage) || finalDamage <= 0
                 || !Double.isFinite(victimMaxHealth) || victimMaxHealth <= 0 || spent >= 1) return;
-        engage(tick);
-        double loss = Math.min(1, finalDamage / victimMaxHealth) - rounding;
+        settle(tick, Math.min(1, finalDamage / victimMaxHealth));
+    }
+
+    public void settle(long tick, double netLoss) {
+        if (spent >= 1 || netLoss == 0 || !Double.isFinite(netLoss)) return;
+        if (netLoss > 0) engage(tick);
+        double loss = netLoss - rounding;
         double next = spent + loss;
-        rounding = (next - spent) - loss;
-        spent = Math.min(1, next);
+        rounding = next <= 0 || next >= 1 ? 0 : (next - spent) - loss;
+        spent = Math.clamp(next, 0, 1);
     }
 
     public boolean enraged(long tick, int enrageTicks) {
@@ -60,12 +65,12 @@ public final class BossFight {
         return tick - absentSince >= wipeTicks;
     }
 
-    public boolean claimGuard(String phase) {
-        return active() && guards.add(phase);
+    public boolean claimSummons(String phase) {
+        return active() && summonedPhases.add(phase);
     }
 
     public void reset() {
-        guards.clear();
+        summonedPhases.clear();
         started = absentSince = -1;
         spent = rounding = 0;
     }

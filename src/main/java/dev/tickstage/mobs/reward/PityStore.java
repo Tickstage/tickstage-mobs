@@ -1,5 +1,6 @@
 package dev.tickstage.mobs.reward;
 
+import dev.tickstage.mobs.StateWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,6 +35,7 @@ public final class PityStore {
     private Map<Key, Integer> counters = new HashMap<>();
     private boolean loaded;
     private String baseline;
+    private long changes, saved;
 
     public PityStore(Path path) {
         this.path = path.toAbsolutePath();
@@ -53,6 +55,7 @@ public final class PityStore {
         boolean won = guaranteed || chance == 1 || (chance > 0 && rng.nextDouble() < chance);
         if (won || pity == 0) counters.remove(key);
         else counters.put(key, prior + 1);
+        if (prior != 0 || !won && pity > 0) changes++;
         return won;
     }
 
@@ -61,16 +64,32 @@ public final class PityStore {
         String source = read();
         counters = source == null ? new HashMap<>() : decode(source);
         baseline = source;
+        changes = saved = 0;
         loaded = true;
     }
 
     public void save() throws IOException {
+        snapshot(true).write();
+    }
+
+    public StateWriter.Snapshot snapshot(boolean force) {
+        if (loaded && !force && changes == saved) return () -> {};
+        long version = changes;
+        var copy = new HashMap<>(counters);
+        return () -> {
+            write(copy);
+            saved = version;
+        };
+    }
+
+    private void write(Map<Key, Integer> copy) throws IOException {
         if (!loaded) throw new IOException("Pity state not loaded successfully: " + path);
         var rows = new StringBuilder();
-        counters.forEach((key, count) -> rows.append(key.player).append('\t').append(key.table)
+        copy.forEach((key, count) -> rows.append(key.player).append('\t').append(key.table)
                 .append('\t').append(key.entry).append('\t').append(count).append('\n'));
         String body = rows.toString();
         String content = header(body) + "\n" + body;
+        if (content.equals(baseline) && content.equals(read())) return;
         Files.createDirectories(path.getParent());
         Path temp = Files.createTempFile(path.getParent(), ".pity-", ".tmp");
         try {

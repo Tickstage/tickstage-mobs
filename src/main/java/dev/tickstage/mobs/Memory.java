@@ -48,12 +48,17 @@ final class Memory {
     }
 
     boolean apply(List<EventRule.Write> actions) {
+        return "ACCEPTED".equals(apply(actions, () -> "ACCEPTED"));
+    }
+
+    String apply(List<EventRule.Write> actions, java.util.function.Supplier<String> accept) {
+        if (actions.isEmpty()) return accept.get();
         var staged = new EnumMap<Scope, Map<String, Double>>(Scope.class);
         for (var action : actions) {
             String path = action.key();
             int dot = path.indexOf('.');
             Scope scope = scope(path, dot);
-            if (scope == null) return false;
+            if (scope == null) return "INVALID_WRITE";
             var data = staged.computeIfAbsent(scope, s -> new HashMap<>(values.getOrDefault(s, Map.of())));
             String key = path.substring(dot + 1);
             double before = data.getOrDefault(key, 0.0);
@@ -63,10 +68,11 @@ final class Memory {
                 case "multiply" -> before * action.value();
                 default -> Double.NaN;
             };
-            if (!update(data, key, result)) return false;
+            if (!update(data, key, result)) return "INVALID_WRITE";
         }
-        values.putAll(staged);
-        return true;
+        String result = accept.get();
+        if ("ACCEPTED".equals(result)) values.putAll(staged);
+        return result;
     }
 
     void nextPhase() { values.remove(Scope.PHASE); }

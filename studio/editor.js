@@ -1,7 +1,7 @@
 function mountEditor(root) {
   const entities = ["ZOMBIE", "HUSK", "VINDICATOR", "SKELETON", "WITHER_SKELETON", "BLAZE", "GUARDIAN", "DROWNED"];
   const events = { engage: "进入战斗", damaged: "受到伤害", phaseChange: "阶段变化",
-    targetChange: "目标变化", released: "技能释放", pulse: "可见战斗决策" };
+    targetChange: "目标变化", released: "技能释放", pulse: "战斗周期" };
   const operands = { set: "赋值", add: "加上", multiply: "乘以" };
   const comparisons = { lt: "<", le: "≤", eq: "=", ne: "≠", ge: "≥", gt: ">" };
   const weightLabels = { melee: "近战", cast: "施法", approach: "接近", retreat: "后撤", wait: "等待" };
@@ -343,6 +343,51 @@ function mountEditor(root) {
     draw(panel, mob.behavior, node => { mob.behavior = node; }, "root", 1);
   }
 
+  function expressions(entry, model, key, label) {
+    const action = key === "actions";
+    const rows = model[key] ?? [];
+    rows.forEach((row, i) => {
+      const line = el("div", "expression");
+      bind(line, row, action ? "key" : "field", action ? "写入变量" : "读取字段", "text", "", true);
+      bind(line, row, "op", "运算", action ? operands : comparisons);
+      bind(line, row, "value", "数值", "number", "", true);
+      if (!action || rows.length > 1 || model.trigger) line.append(button("移除" + label, () => {
+        rows.splice(i, 1);
+        if (!rows.length) delete model[key];
+        render();
+      }, "minor"));
+      entry.append(line);
+    });
+    if (rows.length < 8) entry.append(button("添加" + label, () => {
+      model[key] ??= [];
+      model[key].push(action ? { op: "add", key: "combat.hits", value: 1 } :
+        { field: key === "filters" ? "targetHealth" : "health", op: "le", value: 0.5 });
+      render();
+    }));
+  }
+
+  function combatEditor(mob, key, label, max, initial, edit) {
+    const items = mob.combat?.[key] ?? [];
+    const panel = section(key, label, items.length + " 条");
+    items.forEach((item, i) => {
+      const entry = el("div", "rule");
+      edit(entry, group(entry), item);
+      entry.append(button("删除" + label, () => {
+        items.splice(i, 1);
+        if (!items.length) delete mob.combat[key];
+        if (!Object.keys(mob.combat).length) delete mob.combat;
+        render();
+      }, "minor"));
+      panel.append(entry);
+    });
+    if (items.length < max) panel.append(button("添加" + label, () => {
+      mob.combat ??= {};
+      mob.combat[key] ??= [];
+      mob.combat[key].push(initial);
+      render();
+    }));
+  }
+
   function render() {
     for (const item of form.querySelectorAll("details")) {
       if (item.open) expanded.add(item.dataset.section);
@@ -371,7 +416,15 @@ function mountEditor(root) {
       if (conflict) return;
       const prior = selected;
       catalog.mobs = Object.fromEntries(Object.entries(catalog.mobs).map(([k, v]) => [k === prior ? value : k, v]));
-      for (const entry of Object.values(catalog.mobs)) if (entry.extends === prior) entry.extends = value;
+      for (const entry of Object.values(catalog.mobs)) {
+        if (entry.extends === prior) entry.extends = value;
+        for (const phase of entry.phases ?? []) if (phase.summon?.mob === prior) phase.summon.mob = value;
+        for (const cue of entry.combat?.cues ?? []) if (cue.event === "link" && cue.id === prior) cue.id = value;
+        for (const source of [...(entry.combat?.modifiers ?? []), ...(entry.rules ?? []),
+          ...(entry.phases ?? []).flatMap(phase => phase.skills ?? [])])
+          for (const item of [...(source.conditions ?? []), ...(source.trigger?.filters ?? [])])
+            if (item.field === "summonDistance." + prior) item.field = "summonDistance." + value;
+      }
       for (const map of [catalog.spawns, catalog.natural]) {
         for (const rule of Object.values(map ?? {})) if (rule.mob === prior) rule.mob = value;
       }
@@ -446,6 +499,39 @@ function mountEditor(root) {
         } else if (mob.weights) delete mob.weights[key];
       }, "使用默认值");
     }
+    combatEditor(mob, "modifiers", "伤害修饰", 16, {event:"incoming", multiplier:1}, (entry, grid, row) => {
+      bind(grid, row, "event", "伤害事件", {incoming:"受到伤害", melee:"近战命中"});
+      bind(grid, row, "source", "对方类型", {"":"不限", any:"任意", player:"玩家", mob:"生物", environment:"环境"});
+      bind(grid, row, "multiplier", "基础倍率", "number", "默认 1");
+      bind(grid, row, "stacks", "状态 ID", "text", "可选");
+      bind(grid, row, "perStack", "每层追加倍率");
+      bind(grid, row, "cap", "最多计算层数");
+      expressions(entry, row, "conditions", "条件");
+    });
+    combatEditor(mob, "cues", "战斗提示", 64, {event:"idle", text:"战斗中"}, (_, grid, cue) => {
+      field(grid, "时机", "event", cue.event, {idle:"待机", cast:"施法", release:"释放", phase:"阶段", break:"破招",
+        victory:"胜利", link:"连线", stacks:"状态层数"}, event => {
+        cue.event = event;
+        if (event !== "link") { delete cue.range; delete cue.color; }
+        if (event !== "cast") delete cue.progress;
+        if (!["link","stacks"].includes(event)) delete cue.endSound;
+        if (["idle","break","victory"].includes(event)) delete cue.id;
+        render();
+      });
+      if (!["idle","break","victory"].includes(cue.event)) bind(grid, cue, "id", "关联 ID", "text");
+      bind(grid, cue, "text", "提示内容", "text");
+      bind(grid, cue, "channel", "显示位置", {"":"默认", bar:"动作栏", chat:"聊天", title:"标题"});
+      bind(grid, cue, "subtitle", "副标题", "text");
+      bind(grid, cue, "sound", "音效", "text");
+      bind(grid, cue, "pitch", "音高");
+      if (cue.event === "cast") field(grid, "进度条", "progress", cue.progress, {"":"隐藏", true:"显示"},
+        value => { cue.progress = value === "true"; });
+      if (["link","stacks"].includes(cue.event)) bind(grid, cue, "endSound", "结束音效", "text");
+      if (cue.event === "link") {
+        bind(grid, cue, "range", "连线距离");
+        bind(grid, cue, "color", "颜色（RGB 整数）");
+      }
+    });
     behaviorEditor(mob);
     const rules = section("rules", "事件规则", String(mob.rules?.length ?? 0) + " 条");
     (mob.rules ?? []).forEach((rule, index) => {
@@ -460,28 +546,41 @@ function mountEditor(root) {
       const basic = group(entry);
       bind(basic, rule, "event", "触发事件", events);
       bind(basic, rule, "cooldownTicks", "冷却刻数", "number", "默认 0");
-      for (const key of ["conditions", "actions"]) {
-        const isAction = key === "actions";
-        const label = isAction ? "动作" : "条件";
-        const rows = rule[key] ?? [];
-        rows.forEach((row, i) => {
-          const line = el("div", "expression");
-          bind(line, row, isAction ? "key" : "field", isAction ? "写入变量" : "读取字段", "text", "", true);
-          bind(line, row, "op", "运算", isAction ? operands : comparisons);
-          bind(line, row, "value", "数值", "number", "", true);
-          if (!isAction || rows.length > 1) line.append(button("移除" + label, () => {
-            rows.splice(i, 1);
-            if (rows.length === 0) delete rule[key];
+      if (rule.trigger) {
+        bind(basic, rule.trigger, "skill", "技能 ID", "text", "pack:skill", true);
+        bind(basic, rule.trigger, "level", "技能等级", "number", "默认 1");
+        field(basic, "施法目标", "target", rule.trigger.target,
+          {self: "自身", home: "出生点", target: "当前目标", attacker: "攻击者（仅受伤）", participant:"战斗参与者"}, value => {
+            rule.trigger.target = value;
+            if (value !== "participant")
+              for (const key of ["sort","rank","minRange","range","filters"]) delete rule.trigger[key];
+            if (value !== "home") {
+              delete rule.trigger.x;
+              delete rule.trigger.z;
+            }
             render();
-          }, "minor"));
-          entry.append(line);
-        });
-        if (rows.length < 8) entry.append(button("添加" + label, () => {
-          rule[key] ??= [];
-          rule[key].push(isAction ? { op: "add", key: "combat.hits", value: 1 } : { field: "health", op: "le", value: 0.5 });
+          });
+        if (rule.trigger.target === "home") {
+          bind(basic, rule.trigger, "x", "X 偏移");
+          bind(basic, rule.trigger, "z", "Z 偏移");
+        }
+        if (rule.trigger.target === "participant") {
+          bind(basic, rule.trigger, "sort", "排序", {"":"默认最近", nearest:"最近", farthest:"最远", lowestHealth:"最低血量比例", threat:"最高仇恨"});
+          bind(basic, rule.trigger, "rank", "第几名", "number", "默认 1");
+          bind(basic, rule.trigger, "minRange", "最小距离");
+          bind(basic, rule.trigger, "range", "最大距离");
+          expressions(entry, rule.trigger, "filters", "目标过滤");
+        }
+        entry.append(button("移除技能", () => {
+          delete rule.trigger;
           render();
-        }));
-      }
+        }, "minor"));
+      } else entry.append(button("触发技能", () => {
+        rule.trigger = {skill: "", target: rule.event === "damaged" ? "attacker" : "self"};
+        render();
+      }));
+      expressions(entry, rule, "conditions", "条件");
+      expressions(entry, rule, "actions", "动作");
       rules.append(entry);
     });
     if ((mob.rules?.length ?? 0) < 32) rules.append(button("添加规则", () => {

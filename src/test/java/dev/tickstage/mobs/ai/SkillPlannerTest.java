@@ -74,6 +74,21 @@ class SkillPlannerTest {
         assertTrue(planner.trace().contains("a@-1=COOLDOWN"));
     }
 
+    @Test void reactiveCastsCannotStartOrReplaceChainsRotateSlotsOrRefreshIntervals() {
+        var reactive = new dev.tickstage.mobs.config.CastSpec.Reaction("a", 1, "enemy", 6);
+        planner.attempted(reactive);
+        planner.released(reactive, 1);
+        assertEquals(A, choose(1));
+        planner.released(A, 2);
+        var counter = new dev.tickstage.mobs.config.CastSpec.Reaction("b", 1, "enemy", 6);
+        planner.attempted(counter);
+        planner.released(counter, 10);
+        assertEquals(NEXT, choose(12));
+        assertEquals(B, choose(13));
+        assertTrue(planner.trace().contains("next@9=WINDOW"));
+        assertTrue(planner.trace().contains("b@-1=SELECTED"));
+    }
+
     @Test void resetClearsEveryScopeAndTrace() {
         planner.released(A, 10);
         assertEquals(NEXT, choose(11));

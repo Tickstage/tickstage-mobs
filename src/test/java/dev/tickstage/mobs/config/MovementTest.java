@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MovementTest {
     private MobTemplate mob(String options) throws InvalidConfigurationException {
-        return CatalogReader.parse("""
+        return MobCatalog.parse("""
                 mobs:
                   guard:
                     entity: HUSK
@@ -21,7 +21,7 @@ class MovementTest {
 
     @Test void omittedDisabledAndEmptyUseDefaults() throws Exception {
         assertEquals(new Movement(0, 60, false, 10),
-                CatalogReader.parse("mobs: {a: {entity: HUSK}}").mobs().get("a").movement());
+                MobCatalog.parse("mobs: {a: {entity: HUSK}}").mobs().get("a").movement());
         assertEquals(Movement.DEFAULT, mob("{}").movement());
         assertEquals(Movement.DEFAULT, mob("{strafeRadius: 0}").movement());
     }
@@ -34,7 +34,7 @@ class MovementTest {
     }
 
     @Test void requiresMinimumRadiusEvenWithZeroKeepDistance() {
-        assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 "mobs: {a: {entity: HUSK, movement: {strafeRadius: 1.99}}}"));
     }
 

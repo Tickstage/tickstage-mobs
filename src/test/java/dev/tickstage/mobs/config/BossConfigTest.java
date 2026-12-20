@@ -9,12 +9,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BossConfigTest {
     private BossSpec boss(String section) throws InvalidConfigurationException {
-        return CatalogReader.parse("mobs: {guard: {entity: HUSK, boss: " + section + "}}")
+        return MobCatalog.parse("mobs: {guard: {entity: HUSK, boss: " + section + "}}")
                 .mobs().get("guard").boss();
     }
 
     @Test void bossIsOptionalAndIndependentOfBossBar() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   guard: {entity: HUSK, bossBar: true}
                   first:
@@ -27,7 +27,11 @@ class BossConfigTest {
         assertEquals(new BossSpec("demo:ruins.a", 50.5, 200, 2, 1.4, 100), mobs.get("first").boss());
         assertEquals(mobs.get("first").boss(), mobs.get("second").boss());
         assertEquals(new BossSpec("", 0, 0, 1.5, 1.2, 100), mobs.get("independent").boss());
-        assertFalse(CatalogReader.parse("mobs: {a: {entity: HUSK, boss: {shield: 5}}}").mobs().get("a").bossBar());
+        assertFalse(MobCatalog.parse("mobs: {a: {entity: HUSK, boss: {shield: 5}}}").mobs().get("a").bossBar());
+    }
+
+    @Test void explicitRoom() throws Exception {
+        assertEquals("east", boss("{pool: twins, room: east}").room());
     }
 
     @Test void inclusiveBounds() throws Exception {
@@ -41,6 +45,8 @@ class BossConfigTest {
     @CsvSource(delimiter='|', value={
             "true | boss",
             "[] | boss",
+            "{room: east} | boss.room",
+            "{pool: twins, room: BadName} | boss.room",
             "{pool: BadName} | boss.pool",
             "{pool: ' '} | boss.pool",
             "{pool: 'a:b:c'} | boss.pool",

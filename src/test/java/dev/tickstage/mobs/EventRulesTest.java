@@ -17,8 +17,18 @@ class EventRulesTest {
         return new EventRule("damaged", List.of(), List.of(actions), cooldown);
     }
 
+    private void apply(EventRules rules, long tick, Set<String> events, double health, double distance, long elapsed, Memory state) {
+        for (var event : List.of("engage", "damaged", "pulse"))
+            if (events.contains(event)) rules.fire(tick, new EventRules.Signal(event), state, field -> switch (field) {
+                case "health" -> health;
+                case "distance" -> distance;
+                case "combatTicks" -> elapsed;
+                default -> state.read(field);
+            }, (trigger, actor) -> fail());
+    }
+
     private void damage(EventRules rules, long tick) {
-        rules.apply(tick, DAMAGE, .5, 3, 20, memory);
+        apply(rules, tick, DAMAGE, .5, 3, 20, memory);
     }
 
     @Test void conditionsUseObservedFactsAndEarlierRulesInDeclarationOrder() {
@@ -30,13 +40,13 @@ class EventRulesTest {
                 List.of(new Write("add", "combat.combo.total", 1)), 0);
         var rules = new EventRules(List.of(first, second));
         var both = Set.of("pulse", "damaged");
-        rules.apply(5, both, .5, 3, 20, memory);
+        apply(rules, 5, both, .5, 3, 20, memory);
         assertEquals(5, memory.read("mob.counter"));
         assertEquals(1, memory.read("combat.combo.total"));
-        rules.apply(6, both, .6, 3, 20, memory);
-        rules.apply(7, both, .5, 4, 20, memory);
-        rules.apply(8, both, .5, 3, 19, memory);
-        rules.apply(9, Set.of("engage"), .5, 3, 20, memory);
+        apply(rules, 6, both, .6, 3, 20, memory);
+        apply(rules, 7, both, .5, 4, 20, memory);
+        apply(rules, 8, both, .5, 3, 19, memory);
+        apply(rules, 9, Set.of("engage"), .5, 3, 20, memory);
         assertEquals(1, memory.read("combat.combo.total"));
         assertTrue(rules.trace().contains("ruleHits=5 ruleFailures=0"));
     }
@@ -55,7 +65,7 @@ class EventRulesTest {
         assertEquals(6, memory.read("mob.hits"));
         assertTrue(rules.trace().contains("ruleHits=6"));
         var other = new Memory();
-        new EventRules(definitions).apply(11, DAMAGE, 1, 1, 1, other);
+        apply(new EventRules(definitions), 11, DAMAGE, 1, 1, 1, other);
         assertEquals(2, other.read("mob.hits"));
     }
 
@@ -102,7 +112,7 @@ class EventRulesTest {
         var rule = new EventRule("damaged", List.of(new Condition("distance", "ne", 0)),
                 List.of(new Write("set", "mob.ok", 1)), 30);
         var rules = new EventRules(List.of(rule));
-        rules.apply(1, DAMAGE, 1, Double.NaN, 0, memory);
+        apply(rules, 1, DAMAGE, 1, Double.NaN, 0, memory);
         assertEquals(0, memory.read("mob.ok"));
         damage(rules, 2);
         assertEquals(1, memory.read("mob.ok"));

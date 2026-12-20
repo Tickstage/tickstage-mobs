@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SquadConfigTest {
     @Test void optionalAndInheritedSquadsAllowNeutralFactions() throws Exception {
-        var mobs = CatalogReader.parse("""
+        var mobs = MobCatalog.parse("""
                 mobs:
                   base: {entity: HUSK}
                   captain: {extends: base, squad: {id: "demo:team.v1", role: leader, radius: 1, ttlTicks: 5}}
@@ -46,7 +46,7 @@ class SquadConfigTest {
     })
     void invalidSettings(String squad, String path) {
         var error = assertThrows(InvalidConfigurationException.class,
-                () -> CatalogReader.parse("mobs: {a: {entity: HUSK, squad: " + squad + "}}"));
+                () -> MobCatalog.parse("mobs: {a: {entity: HUSK, squad: " + squad + "}}"));
         assertTrue(error.getMessage().contains("a." + path), error::getMessage);
     }
 }

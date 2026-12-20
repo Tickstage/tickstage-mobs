@@ -9,6 +9,7 @@ import dev.tickstage.mobs.ai.SquadBoard;
 import dev.tickstage.mobs.model.ModelBridge;
 import static dev.tickstage.mobs.MobLifecycleEvent.Kind.*;
 import dev.tickstage.mobs.skill.SkillBridge;
+import dev.tickstage.mobs.skill.TemplateSkills;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -37,11 +38,13 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private final SpawnScheduler spawns = new SpawnScheduler();
     private MobCatalog catalog;
     private SpawnStore store;
+    private StateWriter writer;
     private PityStore pity;
     private final Extensions hooks = new Extensions();
     private long awarded, deposits, customItems, rewardFailures;
     private long replacements;
     private SkillBridge skills;
+    private final Map<String, TemplateSkills> templateSkills = new HashMap<>();
     private Captures captures;
     private long tick, decisions;
     private int lastBatch, peakBatch, waiting;
@@ -65,6 +68,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             counters.load();
             store = saved;
             pity = counters;
+            writer = new StateWriter(getLogger());
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Cannot load templates or persistent state", e);
             getServer().getPluginManager().disablePlugin(this);
@@ -84,29 +88,33 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         var next = CatalogFiles.load(new File(getDataFolder(), "mobs.yml"));
         next.validateItems();
         List<String> unavailable = new ArrayList<>();
+        var watches = new HashMap<String, TemplateSkills>();
         for (var spec : next.mobs().values()) {
-            String error = missing(spec);
+            var watch = new TemplateSkills(spec.phases(), spec.rules());
+            if (!watch.empty()) watches.put(spec.id(), watch);
+            String error = missing(spec, watch);
             if (error != null) unavailable.add(spec.id() + "/" + error);
         }
+        int before = actors.size();
         if (apply) {
             if (catalog != null) for (var actor : List.copyOf(actors.values())) {
                 var replacement = next.mobs().get(actor.spec.id());
-                if (!Objects.equals(replacement, catalog.mobs().get(actor.spec.id())) || missing(actor.spec) != null)
-                    actor.revoke();
+                if (!Objects.equals(replacement, catalog.mobs().get(actor.spec.id())) || hooks.missing(actor.spec) != null)
+                    remove(actor.id());
             }
+            templateSkills.clear();
+            templateSkills.putAll(watches);
             catalog = next;
             spawns.reload(next.spawns());
             if (!unavailable.isEmpty()) getLogger().warning("Dependencies unavailable for " + unavailable);
         }
-        return Commands.catalogReport(apply, next, unavailable);
+        return Commands.catalogReport(apply, next, unavailable) + (apply ? " removed=" + (before - actors.size()) : "");
     }
 
-    private String missing(MobTemplate spec) {
-        for (Phase phase : spec.phases()) {
-            for (SkillRule rule : phase.skills()) {
-                String problem = skills.problem(rule);
-                if (problem != null) return phase.id() + "/" + rule.id() + " (" + problem + ")";
-            }
+    private String missing(MobTemplate spec, TemplateSkills watch) {
+        if (watch != null) {
+            watch.refresh(skills, tick);
+            if (watch.problem() != null) return watch.problem();
         }
         return hooks.missing(spec);
     }
@@ -146,11 +154,12 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             group.leave(actor.id());
             if (group.fight.members().isEmpty()) fights.remove(group.key, group);
         }
+        actor.stopEffects();
         actor.revoke();
         captures.finish(actor, tick);
         if (actor.spawner != null) population.computeIfPresent(actor.spawner, (key, n) -> n == 1 ? null : n - 1);
         board.remove(actor.id());
-        actor.appearance.close();
+        actor.appearance.close(reason == DEATH);
         actor.hide();
         pendingCleanup.add(actor.id());
         notify(reason, actor);
@@ -161,7 +170,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         var spec = catalog.mobs().get(template);
         if (spec == null) throw new IllegalArgumentException("Unknown template " + template);
         if (actors.size() >= LIMIT) throw new IllegalArgumentException("Instance limit reached");
-        String error = missing(spec);
+        String error = missing(spec, templateSkills.get(spec.id()));
         if (error != null) throw new IllegalArgumentException("Unavailable dependency or skill level: " + error);
         at.checkFinite();
         if (!at.isWorldLoaded() || !at.isChunkLoaded() || !at.getWorld().getWorldBorder().isInside(at)
@@ -180,6 +189,19 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             entity.setCanPickupItems(false);
             entity.customName(Component.text(Actor.display(spec.name(), traits)));
             entity.setCustomNameVisible(true);
+            if (spec.boss() != null) {
+                var boss = spec.boss();
+                if (boss.knockbackResistance() != null)
+                    Objects.requireNonNull(entity.getAttribute(Attribute.KNOCKBACK_RESISTANCE)).setBaseValue(boss.knockbackResistance());
+                if (!boss.equipment().isEmpty()) {
+                    var gear = Objects.requireNonNull(entity.getEquipment());
+                    boss.equipment().forEach((slot, material) -> {
+                        gear.setItem(slot, new ItemStack(material));
+                        gear.setDropChance(slot, 0);
+                    });
+                    entity.setCustomNameVisible(false);
+                }
+            }
             Objects.requireNonNull(entity.getAttribute(Attribute.MAX_HEALTH)).setBaseValue(traits.maxHealth());
             entity.setHealth(traits.maxHealth());
             if (spec.boss() != null && spec.boss().shield() > 0) {
@@ -198,10 +220,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             Encounter group = null;
             if (spec.boss() != null) {
                 String pool = spec.boss().pool();
-                var key = new Encounter.Key(mob.getWorld().getUID(), pool.isEmpty() ? "/" + mob.getUniqueId() : pool);
+                var key = new Encounter.Key(mob.getWorld().getUID(), pool.isEmpty() ? "/" + mob.getUniqueId() : pool, spec.boss().room());
                 group = fights.getOrDefault(key, new Encounter(key));
             }
-            var actor = new Actor(mob, spec, point, skills, traits, board, models, group, tick + actors.size() % 5);
+            var actor = new Actor(mob, spec, point, skills, traits, board, models, group, summons, actors, tick + actors.size() % 5);
             if (group != null) {
                 group.join(actor);
                 fights.put(group.key, group);
@@ -283,6 +305,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     private void pulse() {
         tick++;
+        if (tick % 1200 == 0) {
+            if (writer.ready()) writer.checkpoint(pity.snapshot(false), store.snapshot(spawns, tick));
+            else getLogger().warning("Previous state save still running, skipping checkpoint");
+        }
         long start = System.nanoTime();
         board.expire(tick);
         flushCleanup();
@@ -303,8 +329,19 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         List<Location> players = actors.isEmpty() ? List.of() :
                 getServer().getOnlinePlayers().stream().filter(Actor::eligible).map(Player::getLocation).toList();
         var due = new ArrayList<Actor>();
+        var effects = new ArrayList<Actor>();
         for (Actor actor : actors.values()) {
+            var watch = templateSkills.get(actor.spec.id());
+            if (watch != null) {
+                if (watch.refresh(skills, tick)) {
+                    if (watch.problem() == null) getLogger().info(actor.spec.id() + " Skill restored");
+                    else getLogger().warning(actor.spec.id() + " paused: " + watch.problem());
+                }
+                actor.skillProblem(watch.phaseProblem());
+                actor.refreshRules(watch);
+            }
             if (actor.ready(tick, players)) due.add(actor);
+            if (actor.feedback != null || actor.triggers != null) effects.add(actor);
         }
         var limits = catalog.budget();
         long ready = System.nanoTime();
@@ -317,7 +354,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 var oldState = actor.brain.state();
                 var oldTarget = actor.brain.target();
                 int oldPhase = actor.phaseIndex();
-                if (!actor.step(tick, hooks, actors)) {
+                if (!actor.step(tick, hooks)) {
                     remove(actor.id());
                     return;
                 }
@@ -332,7 +369,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                         notify(DISENGAGE, actor);
                         for (UUID child : children(actor.id())) {
                             var follower = actors.get(child);
-                            if (actor.encounterGroup == null || follower == null || !follower.phaseGuard) remove(child);
+                            if (actor.encounterGroup == null || follower == null || !follower.phaseSummon) remove(child);
                         }
                     }
                 }
@@ -341,17 +378,26 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                     if (oldPhase != actor.phaseIndex()) {
                         for (UUID child : children(actor.id())) {
                             var prior = actors.get(child);
-                            if (prior != null && prior.phaseGuard) remove(child);
+                            if (prior != null && prior.phaseSummon) remove(child);
                         }
                         notify(PHASE, actor);
                     }
-                    spawnGuard(actor);
+                    spawnSummons(actor);
                 }
             } catch (RuntimeException e) {
                 getLogger().log(Level.WARNING, "Retiring " + actor.id(), e);
                 remove(actor.id());
             }
         });
+        for (Actor actor : effects) {
+            if (actors.get(actor.id()) != actor) continue;
+            try {
+                actor.effects(tick, hooks);
+            } catch (RuntimeException failure) {
+                getLogger().log(Level.WARNING, "Encounter effect failed " + actor.id(), failure);
+                remove(actor.id());
+            }
+        }
         waiting = result.deferred();
         delayed += waiting;
         if (result.countLimited()) countStops++;
@@ -361,31 +407,33 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 due.size(), lastBatch, limits.maxMicros());
     }
 
-    private void spawnGuard(Actor owner) {
-        String guard = owner.spec.phases().get(owner.phaseIndex()).guard();
-        if (guard.isEmpty()) return;
-        if (owner.encounterGroup != null && !owner.encounterGroup.fight.claimGuard(
-                owner.spec.phases().get(owner.phaseIndex()).id())) return;
-        var template = catalog.mobs().get(guard);
+    private void spawnSummons(Actor owner) {
+        var phase = owner.spec.phases().get(owner.phaseIndex());
+        var summon = phase.summon();
+        if (summon == null || owner.encounterGroup != null && !owner.encounterGroup.fight.claimSummons(phase.id())) return;
+        var template = catalog.mobs().get(summon.mob());
         if (template == null) return;
         var at = owner.mob.getLocation();
-        var point = new SpawnPoint("guard", guard, at.getWorld().getName(), at.getX(), at.getBlockY(),
-                at.getZ(), 200, 1, 16, 3, 1, SpawnConditions.DEFAULT, 2);
-        var spot = SpawnArea.pick(at.getWorld(), point, template, ThreadLocalRandom.current());
-        if (spot == null) return;
-        try {
-            var child = actors.get(summon(owner.id(), guard, spot));
-            child.phaseGuard = true;
-            if (owner.brain.target() != null) addThreat(child.id(), owner.brain.target(), 1);
-        } catch (IllegalArgumentException failure) {
-            getLogger().warning("Guard skipped: " + failure.getMessage());
+        var point = new SpawnPoint("summon", summon.mob(), at.getWorld().getName(), at.getX(), at.getBlockY(),
+                at.getZ(), 200, 1, 16, summon.radius(), 1, SpawnConditions.DEFAULT, 2);
+        int count = Math.min(summon.count(), Summons.MAX_CHILDREN - children(owner.id()).size());
+        for (int i = 0; i < count; i++) {
+            var spot = SpawnArea.pick(at.getWorld(), point, template, ThreadLocalRandom.current());
+            if (spot == null) continue;
+            try {
+                var child = actors.get(summon(owner.id(), summon.mob(), spot));
+                child.phaseSummon = true;
+                if (owner.brain.target() != null) addThreat(child.id(), owner.brain.target(), 1);
+            } catch (IllegalArgumentException failure) {
+                getLogger().warning("Summon skipped: " + failure.getMessage());
+            }
         }
     }
 
     private void flushCleanup() {
         for (UUID id : Set.copyOf(pendingCleanup)) {
             pendingCleanup.remove(id);
-            skills.clearOwned(id);
+            skills.resetEncounter(id);
         }
     }
 
@@ -529,10 +577,15 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void protectBoss(EntityDamageEvent event) {
         Actor actor = actors.get(event.getEntity().getUniqueId());
-        if (actor == null || actor.encounterGroup == null) return;
-        if (actor.brain.state() == Brain.State.RETURNING ||
-                event.getDamageSource().getCausingEntity() instanceof Player p && !actor.participant(p, hooks))
+        if (actor == null) return;
+        Entity source = event.getDamageSource().getCausingEntity();
+        if (actor.encounterGroup != null && (actor.blocked() || actor.brain.state() == Brain.State.RETURNING
+                || source instanceof Player p && !actor.participant(p, hooks))) {
             event.setCancelled(true);
+            return;
+        }
+        double multiplier = actor.multiplier("incoming", source, tick);
+        if (multiplier != 1) event.setDamage(event.getDamage() * multiplier);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -558,6 +611,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (damage <= 0) return;
         boolean melee = event instanceof EntityDamageByEntityEvent hit && hit.getDamager() == player
                 && event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK;
+        actor.hitBy(player, damage, hooks);
         actor.onPlayerStrike(tick, damage, melee);
         actor.contribution.add(player.getUniqueId(), damage);
         addThreat(actor.id(), player.getUniqueId(), damage);
@@ -581,6 +635,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (actor == null) return;
         if (actor.encounterGroup != null)
             for (UUID peer : actor.encounterGroup.fight.members()) if (!peer.equals(actor.id())) remove(peer);
+        if (actor.feedback != null) actor.feedback.victory(actor, hooks);
         actor.brain.die();
         detached(actor, DEATH);
         if (actor.spec.combat().deathEffect())
@@ -639,13 +694,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     @Override public void onDisable() {
-        if (pity != null) {
-            try { pity.save(); }
-            catch (IOException error) { getLogger().log(Level.SEVERE, "Cannot save reward counters", error); }
-        }
-        if (store != null) {
-            try { store.save(spawns, tick); }
-            catch (IOException error) { getLogger().log(Level.SEVERE, "Cannot save spawn countdowns", error); }
+        if (writer != null) {
+            writer.await();
+            writer.checkpoint(pity.snapshot(true), store.snapshot(spawns, tick));
+            writer.await();
         }
         for (UUID id : Set.copyOf(actors.keySet())) remove(id);
         flushCleanup();

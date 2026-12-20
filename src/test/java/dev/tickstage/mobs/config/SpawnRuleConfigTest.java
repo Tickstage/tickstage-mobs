@@ -13,20 +13,20 @@ import static org.junit.jupiter.api.Assertions.*;
 class SpawnRuleConfigTest {
     private static final String BASE = "mobs: {guard: {entity: HUSK}}\n";
 
-    @Test void oldCatalogAndPointUseSingleSpawnDefaults() throws Exception {
-        var result = CatalogReader.parse(BASE + """
+    @Test void pointUsesSingleSpawnDefaults() throws Exception {
+        var result = MobCatalog.parse(BASE + """
                 spawns:
                   gate: {mob: guard, world: world, x: 1, y: 2, z: 3}
                 """);
         var legacy = new SpawnPoint("gate", "guard", "world", 1, 2, 3, 200, 1, 32);
         assertEquals(0, legacy.radius());
         assertEquals(1, legacy.waveSize());
-        assertEquals(result, new MobCatalog(result.mobs(), Map.of("gate", legacy)));
+        assertEquals(Map.of("gate", legacy), result.spawns());
         assertTrue(result.natural().isEmpty());
     }
 
     @Test void supportsBoundedAreaAndWaveCombinations() throws Exception {
-        var result = CatalogReader.parse(BASE + """
+        var result = MobCatalog.parse(BASE + """
                 spawns:
                   pack: {mob: guard, world: world, x: 1, y: 2, z: 3, radius: 64, limit: 128, waveSize: 128}
                   circle: {mob: guard, world: world, x: 1, y: 2, z: 3, radius: 0.5}
@@ -51,13 +51,13 @@ class SpawnRuleConfigTest {
             "waveSize: 4, limit: 3 | waveSize"
     })
     void rejectsInvalidWaves(String fields, String field) {
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(
                 BASE + "spawns: {gate: {mob: guard, world: world, x: 1, y: 2, z: 3, " + fields + "}}"));
         assertTrue(error.getMessage().contains("spawns.gate." + field), error::getMessage);
     }
 
     @Test void distinctWorldOrSourceIsAllowedAndRulesAreImmutable() throws Exception {
-        var result = CatalogReader.parse(BASE + """
+        var result = MobCatalog.parse(BASE + """
                 natural:
                   ruins:gate: {mob: guard, world: world, source: ZOMBIE}
                   two: {mob: guard, world: World, source: ZOMBIE, chance: 0, limit: 1}
@@ -94,7 +94,7 @@ class SpawnRuleConfigTest {
             "{a: {world: world, source: ZOMBIE, mob: guard, radius: 4}} | natural.a.radius"
     })
     void rejectsNaturalRuleWithPath(String rules, String field) {
-        var error = assertThrows(InvalidConfigurationException.class, () -> CatalogReader.parse(BASE + "natural: " + rules));
+        var error = assertThrows(InvalidConfigurationException.class, () -> MobCatalog.parse(BASE + "natural: " + rules));
         assertTrue(error.getMessage().contains(field), error::getMessage);
     }
 }

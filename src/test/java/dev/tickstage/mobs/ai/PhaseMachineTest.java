@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PhaseMachineTest {
-    private static Phase at(double n) { return new Phase("phase" + n, n, 1, "", 1, 0); }
+    private static Phase at(double n) { return new Phase("phase" + n, n, Weights.DEFAULT); }
     private final List<Phase> phases = List.of(at(1), at(.75), at(.3), at(.1));
     private final PhaseMachine machine = new PhaseMachine(phases);
 

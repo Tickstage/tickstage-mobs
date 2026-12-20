@@ -3,7 +3,6 @@ package dev.tickstage.mobs.config;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
-import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,12 +20,18 @@ import org.yaml.snakeyaml.nodes.*;
 
 public final class CatalogFiles {
     private final LoaderOptions limits = new LoaderOptions();
-    private final Yaml yaml = new Yaml(new SafeConstructor(limits));
+    private static final class Values extends SafeConstructor {
+        Values(LoaderOptions options) { super(options); }
+        Map<?, ?> read(MappingNode root) { return (Map<?, ?>) constructDocument(root); }
+    }
+
+    private final Values values = new Values(limits);
+    private final Yaml yaml = new Yaml(values);
     private final Map<String, String> sources = new HashMap<>();
     private final Map<String, MappingNode> definitions = new HashMap<>();
     private final Map<String, String> ids = new HashMap<>();
     private MappingNode root;
-    private MappingNode mobs;
+    private final Map<String, MappingNode> sections = new HashMap<>();
     private int remaining = limits.getCodePointLimit();
 
     private CatalogFiles() {}
@@ -35,19 +40,19 @@ public final class CatalogFiles {
         return new CatalogFiles().read(main).catalog();
     }
 
-    public static Object export(File main) throws IOException, InvalidConfigurationException {
+    static MobCatalog parse(String source) throws InvalidConfigurationException {
         var files = new CatalogFiles();
-        return files.yaml.load(files.read(main).merged());
+        files.append("mobs.yml", source, true);
+        return files.result().catalog();
     }
 
     public static Object exportForServer(File main) throws IOException, InvalidConfigurationException {
-        var files = new CatalogFiles();
-        var result = files.read(main);
+        var result = new CatalogFiles().read(main);
         result.catalog().validateItems();
-        return files.yaml.load(result.merged());
+        return result.merged();
     }
 
-    private record Result(MobCatalog catalog, String merged) {}
+    private record Result(MobCatalog catalog, Map<?, ?> merged) {}
 
     private Result read(File main) throws IOException, InvalidConfigurationException {
         Path path = main.toPath().toAbsolutePath();
@@ -60,12 +65,14 @@ public final class CatalogFiles {
                 for (Path file : entries.filter(CatalogFiles::isYaml).sorted().toList()) append(file, false);
             }
         }
+        return result();
+    }
+
+    private Result result() throws InvalidConfigurationException {
         try {
-            var out = new StringWriter();
-            yaml.serialize(root, out);
-            String source = out.toString();
-            return new Result(MobCatalog.parse(source), source);
-        } catch (InvalidConfigurationException | YAMLException ex) {
+            var merged = values.read(root);
+            return new Result(new CatalogReader("root", merged).catalog(), merged);
+        } catch (IllegalArgumentException | YAMLException ex) {
             String message = String.valueOf(ex.getMessage());
             int split = message.indexOf(": ");
             String field = split < 0 ? "root" : message.substring(0, split);
@@ -84,7 +91,10 @@ public final class CatalogFiles {
             throw new IOException("Expected a regular catalog file: " + file);
         if (Files.size(file) > 4L * remaining)
             throw new InvalidConfigurationException(label + ":1: root: catalog too large");
-        String source = Files.readString(file);
+        append(label, Files.readString(file), main);
+    }
+
+    private void append(String label, String source, boolean main) throws InvalidConfigurationException {
         remaining -= source.codePointCount(0, source.length());
         if (remaining < 0) throw new InvalidConfigurationException(label + ":1: root: catalog too large");
         Node node;
@@ -102,29 +112,29 @@ public final class CatalogFiles {
         boolean found = false;
         for (NodeTuple section : document.getValue()) {
             String key = ((ScalarNode) section.getKeyNode()).getValue();
-            if (!key.equals("mobs")) {
-                if (!main) throw error(label, section.getKeyNode(), "root." + key, "only mobs is allowed in fragments");
+            if (!Set.of("mobs", "lootTables", "spawns").contains(key)) {
+                if (!main) throw error(label, section.getKeyNode(), "root." + key, "expected mobs, lootTables or spawns");
                 continue;
             }
             found = true;
             if (!(section.getValueNode() instanceof MappingNode templates))
-                throw error(label, section.getKeyNode(), "root.mobs", "expected a mapping");
+                throw error(label, section.getKeyNode(), "root." + key, "expected a mapping");
             for (NodeTuple template : templates.getValue()) {
                 String id = ((ScalarNode) template.getKeyNode()).getValue();
                 String location = at(label, template.getKeyNode());
-                String previous = ids.putIfAbsent(id, location);
-                if (previous != null) throw error(label, template.getKeyNode(), "root.mobs." + id,
-                        "duplicate template, first defined at " + previous);
-                if (template.getValueNode() instanceof MappingNode fields) definitions.put(id, fields);
+                String previous = ids.putIfAbsent(key + "/" + id, location);
+                if (previous != null) throw error(label, template.getKeyNode(), "root." + key + "." + id,
+                        "duplicate " + (key.equals("mobs") ? "template" : key) + ", first defined at " + previous);
+                if (key.equals("mobs") && template.getValueNode() instanceof MappingNode fields) definitions.put(id, fields);
             }
-            if (mobs == null) {
-                mobs = templates;
+            var existing = sections.putIfAbsent(key, templates);
+            if (existing == null) {
                 if (!main) root.getValue().add(section);
             } else {
-                mobs.getValue().addAll(templates.getValue());
+                existing.getValue().addAll(templates.getValue());
             }
         }
-        if (!found && !main) throw error(label, node, "root.mobs", "missing mobs mapping");
+        if (!found && !main) throw error(label, node, "root.mobs", "missing fragment sections");
     }
 
     private static String at(String label, Node node) {
@@ -163,7 +173,7 @@ public final class CatalogFiles {
         if (field.startsWith("root.mobs.")) {
             String name = field.substring("root.mobs.".length());
             int dot = name.lastIndexOf('.');
-            while (dot > 0 && !ids.containsKey(name.substring(0, dot))) dot = name.lastIndexOf('.', dot - 1);
+            while (dot > 0 && !ids.containsKey("mobs/" + name.substring(0, dot))) dot = name.lastIndexOf('.', dot - 1);
             if (dot > 0) {
                 String id = name.substring(0, dot);
                 String tail = name.substring(dot);

@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SkillRuleTest {
     private Phase phase(String fields) throws InvalidConfigurationException {
-        return CatalogReader.parse("""
+        return MobCatalog.parse("""
                 mobs:
                   test:
                     entity: HUSK
@@ -23,11 +23,11 @@ class SkillRuleTest {
                 """.formatted(fields)).mobs().get("test").phases().getFirst();
     }
 
-    @Test void singleSkillAndListAgree() throws Exception {
+    @Test void singleSkillRequiresList() throws Exception {
         var expected = List.of(new SkillRule("icicle", 1, "enemy", 0, 9, 0, 0, 0, 1, "", 0));
-        assertEquals(expected, phase("skill: icicle").skills());
+        assertThrows(InvalidConfigurationException.class, () -> phase("skill: icicle"));
         assertEquals(expected, phase("skills: [{id: icicle}]").skills());
-        assertEquals(phase("skill: icicle, skillLevel: 4, skillRange: 8, target: point").skills(),
+        assertEquals(List.of(new SkillRule("icicle", 4, "point", 0, 8, 0, 0, 0, 1, "", 0)),
                 phase("skills: [{id: icicle, level: 4, range: 8, target: point}]").skills());
         assertTrue(phase("threshold: 1").skills().isEmpty());
     }
@@ -52,7 +52,7 @@ class SkillRuleTest {
     @ValueSource(strings={"skill: a", "skillLevel: 1", "skillRange: 1", "target: enemy"})
     void rejectsMixedModes(String field) {
         var ex = assertThrows(InvalidConfigurationException.class, () -> phase(field + ", skills: [{id: a}]"));
-        assertTrue(ex.getMessage().contains("phases[0].skills"));
+        assertTrue(ex.getMessage().contains("phases[0]." + field.split(":")[0]));
     }
 
     @ParameterizedTest

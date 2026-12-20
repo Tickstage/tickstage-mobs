@@ -96,6 +96,11 @@ public sealed interface BehaviorTree {
         return null;
     }
 
+    static boolean matches(List<Condition> conditions, ToDoubleFunction<String> facts) {
+        for (var c : conditions) if (!compare(facts.applyAsDouble(c.field()), c.op(), c.value())) return false;
+        return true;
+    }
+
     static boolean compare(double actual, String op, double value) {
         if (!Double.isFinite(actual) || !Double.isFinite(value)) return false;
         return switch (op) {

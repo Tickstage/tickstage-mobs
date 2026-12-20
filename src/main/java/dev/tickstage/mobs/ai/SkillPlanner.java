@@ -1,6 +1,7 @@
 package dev.tickstage.mobs.ai;
 
 import dev.tickstage.mobs.config.SkillRule;
+import dev.tickstage.mobs.config.CastSpec;
 
 import java.util.HashMap;
 import java.util.List;
@@ -9,7 +10,7 @@ import java.util.Objects;
 import java.util.function.ToLongFunction;
 
 public final class SkillPlanner {
-    private enum Reason { READY, DISTANCE, HEALTH, AFTER, WINDOW, INTERVAL, COOLDOWN, UNAVAILABLE }
+    private enum Reason { READY, CONDITION, DISTANCE, HEALTH, AFTER, WINDOW, INTERVAL, COOLDOWN, UNAVAILABLE }
 
     private final Map<Integer, String> cursor = new HashMap<>();
     private final Map<String, Long> releases = new HashMap<>();
@@ -21,6 +22,11 @@ public final class SkillPlanner {
 
     public SkillRule select(long tick, double distance, double healthFraction, List<SkillRule> rules,
                             ToLongFunction<String> cooldown) {
+        return select(tick, distance, healthFraction, rules, cooldown, ignored -> Double.NaN);
+    }
+
+    public SkillRule select(long tick, double distance, double healthFraction, List<SkillRule> rules,
+                            ToLongFunction<String> cooldown, java.util.function.ToDoubleFunction<String> facts) {
         if (tick < 0 || !Double.isFinite(distance) || distance < 0 ||
                 !Double.isFinite(healthFraction) || healthFraction < 0 || healthFraction > 1)
             throw new IllegalArgumentException("Invalid skill observation");
@@ -30,7 +36,7 @@ public final class SkillPlanner {
         selected = null;
         for (int i = 0; i < pool.size(); i++) {
             SkillRule rule = pool.get(i);
-            reasons[i] = check(rule, tick, distance, healthFraction, cooldown);
+            reasons[i] = check(rule, tick, distance, healthFraction, cooldown, facts);
             if (reasons[i] == Reason.READY && (selected == null || rule.priority() > selected.priority()))
                 selected = rule;
         }
@@ -52,7 +58,7 @@ public final class SkillPlanner {
         return selected;
     }
 
-    private Reason check(SkillRule rule, long tick, double distance, double health, ToLongFunction<String> cooldown) {
+    private Reason check(SkillRule rule, long tick, double distance, double health, ToLongFunction<String> cooldown, java.util.function.ToDoubleFunction<String> facts) {
         if (distance < rule.minRange() || distance > rule.range()) return Reason.DISTANCE;
         if (health < rule.minHealth() || health > rule.maxHealth()) return Reason.HEALTH;
         if (!rule.after().isEmpty()) {
@@ -61,15 +67,25 @@ public final class SkillPlanner {
         }
         Long last = releases.get(rule.id());
         if (last != null && tick - last < rule.intervalTicks()) return Reason.INTERVAL;
+        for (var c : rule.conditions()) {
+            double value = switch (c.field()) {
+                case "distance" -> distance;
+                case "health" -> health;
+                default -> facts.applyAsDouble(c.field());
+            };
+            if (!BehaviorTree.compare(value, c.op(), c.value())) return Reason.CONDITION;
+        }
         long remaining = cooldown.applyAsLong(rule.id());
         return remaining < 0 ? Reason.UNAVAILABLE : remaining > 0 ? Reason.COOLDOWN : Reason.READY;
     }
 
-    public void attempted(SkillRule rule) {
+    public void attempted(CastSpec cast) {
+        if (!(cast instanceof SkillRule rule)) return;
         cursor.put(rule.priority(), rule.id());
     }
 
-    public void released(SkillRule rule, long tick) {
+    public void released(CastSpec cast, long tick) {
+        if (!(cast instanceof SkillRule rule)) return;
         if (tick < 0 || tick < previousTick) throw new IllegalArgumentException("Out-of-order release");
         attempted(rule);
         previous = rule.id();

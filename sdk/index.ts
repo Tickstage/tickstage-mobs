@@ -27,10 +27,17 @@ export interface RuleAction {
   value: number;
 }
 
+export type RuleCondition = Omit<BehaviorCondition, "field"> & {
+  field: BehaviorCondition["field"] | "phaseIndex" | "summonCount" | "ownerDistance" | "targetHealth" | "threat" | `targetStacks.${string}` | `summonDistance.${string}`;
+};
+
 export interface Rule {
   event: typeof ruleEvents[number];
-  conditions?: readonly BehaviorCondition[];
-  actions: readonly RuleAction[];
+  conditions?: readonly (Omit<RuleCondition, "field"> & {field: RuleCondition["field"] | "damage" | "attackerDistance"})[];
+  actions?: readonly RuleAction[];
+  trigger?: {skill: string; level?: number; target: "home" | "self" | "target" | "attacker" | "participant";
+    x?: number; z?: number; sort?: "nearest" | "farthest" | "lowestHealth" | "threat";
+    rank?: number; minRange?: number; range?: number; filters?: readonly RuleCondition[]};
   cooldownTicks?: number;
 }
 
@@ -68,23 +75,21 @@ export interface SkillOption {
   maxHealth?: number;
   after?: string;
   windowTicks?: number;
-}
-
-export interface Phase {
   staggerTicks?: number;
   breakDamage?: number;
   breakImmunityTicks?: number;
-  guard?: string;
+  conditions?: readonly RuleCondition[];
+}
+
+export interface Phase {
+  fx?: string;
+  summon?: {mob: string; count?: number; radius?: number};
   skills?: readonly SkillOption[];
   weights?: Weights;
   id: string;
   threshold?: number;
   speedMultiplier?: number;
   scale?: number;
-  skill?: string;
-  target?: typeof targets[number];
-  skillLevel?: number;
-  skillRange?: number;
 }
 
 export interface Drop {
@@ -112,7 +117,33 @@ export interface Integrations {
   attributes?: string;
 }
 
+export interface DamageModifier {
+  event: "incoming" | "melee";
+  source?: "any" | "player" | "mob" | "environment";
+  multiplier?: number;
+  stacks?: string;
+  perStack?: number;
+  cap?: number;
+  conditions?: readonly RuleCondition[];
+}
+
+export interface CombatCue {
+  event: "cast" | "release" | "phase" | "idle" | "break" | "victory" | "stacks" | "link";
+  id?: string;
+  text?: string;
+  channel?: "bar" | "chat" | "title";
+  subtitle?: string;
+  sound?: string;
+  endSound?: string;
+  pitch?: number;
+  range?: number;
+  color?: number;
+  progress?: boolean;
+}
+
 export interface Combat {
+  modifiers?: readonly DamageModifier[];
+  cues?: readonly CombatCue[];
   windupTicks?: number;
   recoveryTicks?: number;
   spawnEffect?: boolean;
@@ -132,6 +163,7 @@ const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange", "
 
 export interface Model {
   id: string;
+  provider?: "modelengine" | "tickstage";
   yawOffset?: number;
   animations?: Readonly<Partial<Record<typeof animationKeys[number], string>>>;
 }
@@ -166,7 +198,10 @@ export interface Cadence {
 }
 
 export interface Boss {
+  knockbackResistance?: number;
+  equipment?: Partial<Record<"hand"|"off_hand"|"head"|"chest"|"legs"|"feet",string>>;
   pool?: string;
+  room?: string;
   shield?: number;
   enrageTicks?: number;
   enrageDamage?: number;
@@ -318,7 +353,13 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
   for (const [i, option] of options.entries()) {
     const p = path + "[" + i + "]";
     mapping(option, p, ["id", "level", "target", "minRange", "range", "priority", "intervalTicks",
-      "minHealth", "maxHealth", "after", "windowTicks"]);
+      "minHealth", "maxHealth", "after", "windowTicks", "staggerTicks", "breakDamage", "breakImmunityTicks", "conditions"]);
+    validateConditions(option.conditions, p + ".conditions", false);
+    range(option.staggerTicks, p + ".staggerTicks", 1, 1200, true);
+    range(option.breakDamage, p + ".breakDamage", Number.MIN_VALUE, Number.MAX_VALUE);
+    range(option.breakImmunityTicks, p + ".breakImmunityTicks", 0, 1200, true);
+    if (option.breakDamage !== undefined || option.breakImmunityTicks !== undefined)
+      check(option.staggerTicks !== undefined, p + ".staggerTicks", "required by break settings");
     id(option.id, p + ".id");
     check(!byId.has(option.id), p + ".id", "duplicate skill");
     byId.set(option.id, option);
@@ -353,7 +394,58 @@ function validateSkills(skills: readonly SkillOption[], path: string, sight: num
 
 function validateCombat(combat: Combat | undefined, path: string) {
   if (combat === undefined) return;
-  mapping(combat, path, ["windupTicks", "recoveryTicks", "spawnEffect", "deathEffect"]);
+  mapping(combat, path, ["windupTicks", "recoveryTicks", "spawnEffect", "deathEffect", "modifiers", "cues"]);
+  if (combat.modifiers !== undefined) {
+    const items = list(combat.modifiers, path + ".modifiers");
+    check(items.length >= 1 && items.length <= 16, path + ".modifiers", "expected 1..16 modifiers");
+    for (const [i, m] of items.entries()) {
+      const p = path + ".modifiers[" + i + "]";
+      mapping(m, p, ["event", "source", "multiplier", "stacks", "perStack", "cap", "conditions"]);
+      check(["incoming","melee"].includes(m.event), p + ".event", "unknown event");
+      if (m.source !== undefined) check(["any","mob","player","environment"].includes(m.source), p + ".source", "unknown source");
+      validateConditions(m.conditions, p + ".conditions", false);
+      if (m.stacks !== undefined) {
+        id(m.stacks, p + ".stacks");
+        check(m.perStack !== undefined, p + ".perStack", "required by stacks");
+      } else {
+        check(m.perStack === undefined && m.cap === undefined, p + ".stacks", "required by stack scaling");
+        check(m.multiplier !== undefined, p + ".multiplier", "expected multiplier or stacks");
+      }
+      range(m.multiplier, p + ".multiplier", 0, 16);
+      range(m.perStack, p + ".perStack", -16, 16);
+      range(m.cap, p + ".cap", 1, 100, true);
+    }
+  }
+  if (combat.cues !== undefined) {
+    const items = list(combat.cues, path + ".cues");
+    check(items.length >= 1 && items.length <= 64, path + ".cues", "expected 1..64 cues");
+    for (const [i, c] of items.entries()) {
+      const p = path + ".cues[" + i + "]";
+      mapping(c, p, ["event","id","text","subtitle","channel","sound","endSound","pitch","range","color","progress"]);
+      check(["idle","cast","release","phase","break","victory","link","stacks"].includes(c.event), p + ".event","unknown event");
+      if (c.id !== undefined) {
+        check(!["idle","break","victory"].includes(c.event), p + ".id","unexpected id");
+        id(c.id, p + ".id");
+      } else check(!["link","stacks"].includes(c.event), p + ".id","required");
+      if (c.text !== undefined) text(c.text, p + ".text");
+      else check(c.event === "link" || c.sound !== undefined, p + ".text","expected text or sound");
+      if (c.channel !== undefined) check(["bar","chat","title"].includes(c.channel), p + ".channel","unknown channel");
+      if (c.subtitle !== undefined) {
+        check(c.channel === "title" || c.channel === undefined && c.event === "victory", p + ".subtitle","expected title");
+        text(c.subtitle, p + ".subtitle");
+      }
+      for (const key of ["sound","endSound"] as const) if (c[key] !== undefined) {
+        text(c[key],p + "." + key);
+        check(/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]{1,96}$/.test(c[key]), p + "." + key,"invalid sound");
+      }
+      if (c.endSound !== undefined) check(["link","stacks"].includes(c.event), p + ".endSound","expected link or stacks");
+      if (c.progress !== undefined) check(c.event === "cast" && typeof c.progress === "boolean", p + ".progress","expected cast progress");
+      if (c.color !== undefined || c.range !== undefined) check(c.event === "link", p + ".event","expected link");
+      range(c.pitch, p + ".pitch", .01, 2);
+      range(c.color, p + ".color", 0, 0xffffff, true);
+      range(c.range, p + ".range", .1, 64);
+    }
+  }
   range(combat.windupTicks, path + ".windupTicks", 0, 200, true);
   range(combat.recoveryTicks, path + ".recoveryTicks", 0, 200, true);
   for (const key of ["spawnEffect", "deathEffect"] as const) {
@@ -383,10 +475,23 @@ function validateMovement(movement: Movement, path: string, entity: typeof entit
     check(typeof movement.investigate === "boolean", path + ".investigate", "expected boolean");
 }
 
-function validateCondition(condition: BehaviorCondition, path: string) {
+type Observation = NonNullable<Rule["conditions"]>[number];
+
+function validateConditions(items: readonly Observation[] | undefined, path: string, hit: boolean) {
+  if (items === undefined) return;
+  const checks = list(items, path);
+  check(checks.length >= 1 && checks.length <= 8, path, "expected 1 to 8 conditions");
+  for (const [i, condition] of checks.entries()) validateCondition(condition, path + "[" + i + "]", true, hit);
+}
+
+function validateCondition(condition: Observation, path: string, rule = false, hit = false) {
   mapping(condition, path, ["field", "op", "value"]);
   text(condition.field, path + ".field");
-  check(["health", "distance", "combatTicks"].includes(condition.field)
+  if (rule && condition.field.startsWith("targetStacks.")) id(condition.field.slice("targetStacks.".length), path + ".field");
+  else if (rule && condition.field.startsWith("summonDistance.")) id(condition.field.slice("summonDistance.".length), path + ".field");
+  else check(["health", "distance", "combatTicks"].includes(condition.field)
+    || rule && ["phaseIndex", "summonCount", "ownerDistance", "targetHealth", "threat"].includes(condition.field)
+    || hit && ["damage", "attackerDistance"].includes(condition.field)
     || variableKey.test(condition.field), path + ".field", "unknown field");
   check(comparisons.includes(condition.op), path + ".op", "unknown comparison");
   check(Number.isFinite(condition.value), path + ".value", "expected finite number");
@@ -397,15 +502,32 @@ function validateRules(rules: readonly Rule[], path: string) {
   check(entries.length >= 1 && entries.length <= 32, path, "expected 1 to 32 rules");
   for (const [i, rule] of entries.entries()) {
     const p = path + "[" + i + "]";
-    mapping(rule, p, ["event", "conditions", "actions", "cooldownTicks"]);
+    mapping(rule, p, ["event", "conditions", "actions", "cooldownTicks", "trigger"]);
     check(ruleEvents.includes(rule.event), p + ".event", "unknown rule event");
     range(rule.cooldownTicks, p + ".cooldownTicks", 0, 72000, true);
-    if (rule.conditions !== undefined) {
-      const conditions = list(rule.conditions, p + ".conditions");
-      check(conditions.length >= 1 && conditions.length <= 8, p + ".conditions", "expected 1 to 8 conditions");
-      for (const [j, condition] of conditions.entries())
-        validateCondition(condition, p + ".conditions[" + j + "]");
+    if (rule.trigger !== undefined) {
+      const t = rule.trigger;
+      const at = p + ".trigger";
+      if (t?.target === "participant") {
+        mapping(t, at, ["skill","level","target","sort","rank","minRange","range","filters"]);
+        if (t.sort !== undefined) check(["nearest","farthest","lowestHealth","threat"].includes(t.sort), at + ".sort","unknown ordering");
+        range(t.rank, at + ".rank", 1, 16, true);
+        range(t.range, at + ".range", .1, 64);
+        range(t.minRange, at + ".minRange", 0, t.range ?? 64);
+        validateConditions(t.filters, at + ".filters", false);
+      } else mapping(t, at, ["skill", "level", "target", "x", "z"]);
+      if (rule.event === "pulse") check((rule.cooldownTicks ?? 0) > 0, p + ".cooldownTicks", "required for pulse");
+      if (rule.event === "engage") check(rule.cooldownTicks === undefined, p + ".cooldownTicks", "engage only runs once");
+      id(t.skill, at + ".skill");
+      range(t.level, at + ".level", 1, 1000, true);
+      check(["self", "home", "attacker", "target", "participant"].includes(t.target), at + ".target", "invalid target");
+      check(t.target !== "attacker" || rule.event === "damaged", at + ".target", "attacker requires damaged");
+      check(t.target === "home" || (t.x === undefined && t.z === undefined), at, "offsets require home");
+      range(t.x, at + ".x", -64, 64);
+      range(t.z, at + ".z", -64, 64);
     }
+    validateConditions(rule.conditions, p + ".conditions", rule.event === "damaged");
+    if (rule.trigger !== undefined && rule.actions === undefined) continue;
     const actions = list(rule.actions, p + ".actions");
     check(actions.length >= 1 && actions.length <= 8, p + ".actions", "expected 1 to 8 actions");
     for (const [j, action] of actions.entries()) {
@@ -530,8 +652,19 @@ function validateCadence(cadence: Cadence | undefined, path: string, sight: numb
 
 function validateBoss(boss: Boss | undefined, path: string) {
   if (boss === undefined) return;
-  mapping(boss, path, ["pool", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks"]);
+  mapping(boss, path, ["pool", "room", "shield", "enrageTicks", "enrageDamage", "enrageSpeed", "wipeTicks",
+    "equipment", "knockbackResistance"]);
+  range(boss.knockbackResistance, path + ".knockbackResistance", 0, 1);
+  if (boss.equipment !== undefined) {
+    mapping(boss.equipment, path + ".equipment", ["head","chest","legs","feet","hand","off_hand"]);
+    for (const [key, material] of Object.entries(boss.equipment))
+      validateDrop({material}, path + ".equipment." + key);
+  }
   if (boss.pool !== undefined) id(boss.pool, path + ".pool");
+  if (boss.room !== undefined) {
+    check(boss.pool !== undefined, path + ".room", "requires pool");
+    id(boss.room, path + ".room");
+  }
   range(boss.shield, path + ".shield", 0, 1024);
   range(boss.enrageTicks, path + ".enrageTicks", 0, 72000, true);
   range(boss.enrageDamage, path + ".enrageDamage", 1, 10);
@@ -541,7 +674,10 @@ function validateBoss(boss: Boss | undefined, path: string) {
 
 function validateModel(model: Model | undefined, path: string) {
   if (model === undefined) return;
-  mapping(model, path, ["id", "animations", "yawOffset"]);
+  mapping(model, path, ["id", "animations", "yawOffset", "provider"]);
+  check(model.provider === undefined || model.provider === "modelengine" || model.provider === "tickstage",
+    path + ".provider", "invalid model provider");
+  check(model.provider !== "tickstage" || (model.yawOffset ?? 0) === 0, path + ".yawOffset", "TickstageModel follows host yaw");
   text(model.id, path + ".id");
   check(/^[a-z0-9_][a-z0-9_.-]{0,95}$/.test(model.id), path + ".id", "invalid model ID");
   range(model.yawOffset, path + ".yawOffset", -180, 180);
@@ -641,7 +777,11 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
   let previous = 1;
   for (const [i, phase] of phases.entries()) {
     const p = path + ".phases[" + i + "]";
-    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "guard", "staggerTicks", "breakDamage", "breakImmunityTicks", "skill", "target", "skillLevel", "skillRange", "weights", "skills"]);
+    mapping(phase, p, ["id", "threshold", "speedMultiplier", "scale", "fx", "summon", "weights", "skills"]);
+    if (phase.fx !== undefined) {
+      text(phase.fx, p + ".fx");
+      check(/^[a-z0-9_]{1,96}$/.test(phase.fx), p + ".fx", "invalid effect id");
+    }
     validateWeights(phase.weights, p + ".weights");
     id(phase.id, p + ".id");
     check(!seen.has(phase.id), p + ".id", "duplicate phase");
@@ -652,27 +792,14 @@ function validateMob(mob: Mob, path: string, tables: Catalog["lootTables"]) {
       p + ".threshold", "start at 1 and strictly decrease above 0");
     previous = threshold;
     range(phase.speedMultiplier, p + ".speedMultiplier", 0.05, 5);
-    range(phase.staggerTicks, p + ".staggerTicks", 1, 1200, true);
-    range(phase.breakDamage, p + ".breakDamage", Number.MIN_VALUE, Number.MAX_VALUE);
-    range(phase.breakImmunityTicks, p + ".breakImmunityTicks", 0, 1200, true);
-    if (phase.breakDamage !== undefined || phase.breakImmunityTicks !== undefined)
-      check(phase.staggerTicks !== undefined, p + ".staggerTicks", "required by break settings");
-    if (phase.staggerTicks !== undefined) check(!!phase.skill || !!phase.skills?.length, p + ".staggerTicks", "requires skill");
-    if (phase.guard !== undefined) id(phase.guard, p + ".guard");
-    range(phase.scale, p + ".scale", 0.25, 4);
-    if (phase.skills !== undefined) {
-      check(phase.skill === undefined && phase.skillLevel === undefined && phase.skillRange === undefined
-        && phase.target === undefined, p + ".skills", "cannot combine skills with single-skill fields");
-      validateSkills(phase.skills, p + ".skills", sight);
-    } else if (phase.skill === undefined) {
-      check(phase.target === undefined && phase.skillLevel === undefined && phase.skillRange === undefined,
-        p + ".skill", "required by target, skillLevel or skillRange");
-    } else {
-      id(phase.skill, p + ".skill");
-      if (phase.target !== undefined) check(targets.includes(phase.target), p + ".target", "unknown target");
-      range(phase.skillLevel, p + ".skillLevel", 1, 1000, true);
-      range(phase.skillRange, p + ".skillRange", 0.1, Math.min(64, sight));
+    if (phase.summon !== undefined) {
+      mapping(phase.summon, p + ".summon", ["mob", "count", "radius"]);
+      id(phase.summon.mob, p + ".summon.mob");
+      range(phase.summon.count, p + ".summon.count", 1, 8, true);
+      range(phase.summon.radius, p + ".summon.radius", 1, 32);
     }
+    range(phase.scale, p + ".scale", 0.25, 4);
+    if (phase.skills !== undefined) validateSkills(phase.skills, p + ".skills", sight);
   }
   for (const [i, drop] of list(mob.drops, path + ".drops").entries()) {
     const p = path + ".drops[" + i + "]";
@@ -722,11 +849,11 @@ function validateTemplates(mobs: Catalog["mobs"], tables: Catalog["lootTables"])
     }
     validateMob(merged, path, tables);
     for (const phase of merged.phases ?? []) {
-      if (!phase.guard) continue;
-      check(Object.hasOwn(mobs, phase.guard), path + ".phases", "unknown guard");
-      let guard = mobs[phase.guard];
+      if (!phase.summon) continue;
+      check(Object.hasOwn(mobs, phase.summon.mob), path + ".phases", "unknown summon");
+      let guard = mobs[phase.summon.mob];
       for (let i = 0; i < 16 && guard.phases === undefined && guard.extends; i++) guard = mobs[guard.extends];
-      check(!guard.phases?.some(item => item.guard), path + ".phases", "nested guard");
+      check(!guard.phases?.some(item => item.summon), path + ".phases", "nested summon");
     }
   }
 }

@@ -9,23 +9,17 @@ import java.util.Set;
 
 final class Reaction {
     private final BehaviorTree tree;
-    private final EventRules rules;
     private final RoutineRunner runner = new RoutineRunner();
     private final Set<String> pending = new LinkedHashSet<>();
     private String reason = "default";
     private String lastMatch = "-";
     private long matches;
 
-    Reaction(BehaviorTree tree) { this(tree, null); }
-
-    Reaction(BehaviorTree tree, EventRules rules) {
-        this.tree = tree;
-        this.rules = rules;
-    }
+    Reaction(BehaviorTree tree) { this.tree = tree; }
 
     void signal(String event) {
         if (event.equals("phaseChange") || event.equals("targetChange")) runner.reset();
-        if (tree != null || rules != null) pending.add(event);
+        if (tree != null) pending.add(event);
     }
 
     void reset() {
@@ -34,7 +28,6 @@ final class Reaction {
         reason = "default";
         lastMatch = "-";
         matches = 0;
-        if (rules != null) rules.reset();
     }
 
     Brain.Decision apply(Brain.Decision original, double health, double distance, long elapsed, Memory memory) {
@@ -44,11 +37,6 @@ final class Reaction {
     Brain.Decision apply(Brain.Decision original, double health, double distance, long elapsed, Memory memory,
                          long tick, boolean allowTree) {
         reason = "default";
-        if (rules != null) {
-            pending.add("pulse");
-            rules.apply(tick, pending, health, distance, elapsed, memory);
-            pending.remove("pulse");
-        }
         if (tree == null || !allowTree) {
             runner.interruptIfDamaged(pending, tick);
             pending.clear();
@@ -78,6 +66,6 @@ final class Reaction {
     String routine() { return runner.summary(); }
 
     String trace() {
-        return " source=" + reason + " treeMatches=" + matches + " lastTree=" + lastMatch + runner.trace() + (rules == null ? "" : rules.trace());
+        return " source=" + reason + " treeMatches=" + matches + " lastTree=" + lastMatch + runner.trace();
     }
 }

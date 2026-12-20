@@ -322,13 +322,13 @@ record CatalogReader(String path, Map<?, ?> values) {
     private ModelSpec model() {
         if (!values.containsKey("model")) return null;
         var row = child("model");
-        row.keys("id", "animations", "yawOffset", "provider");
+        row.keys("id", "animations", "yawOffset", "provider", "headBone");
         String id = row.text("id", null);
         if (!id.matches("[a-z0-9_][a-z0-9_.-]{0,95}")) throw row.bad("id", "invalid model id");
         var animations = new LinkedHashMap<String, String>();
         if (row.values.containsKey("animations")) {
             var names = row.child("animations");
-            names.keys("idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup");
+            names.keys("idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup", "castWindup");
             for (Object key : names.values.keySet()) {
                 String action = key.toString();
                 String name = names.text(action, null);
@@ -336,7 +336,7 @@ record CatalogReader(String path, Map<?, ?> values) {
                 animations.put(action, name);
             }
         }
-        return new ModelSpec(id, animations, row.number("yawOffset", 0, -180, 180), row.text("provider", "modelengine"));
+        return new ModelSpec(id, animations, row.number("yawOffset", 0, -180, 180), row.text("provider", "modelengine"), row.values.containsKey("headBone") ? row.text("headBone", null) : null);
     }
 
     private Squad squad() {

@@ -49,6 +49,15 @@ class ModelConfigTest {
         assertThrows(InvalidConfigurationException.class, () -> model("{id: guard, provider: tickstage, yawOffset: 15}"));
     }
 
+    @Test void spellPreparationAndTrackingAreExplicit() throws Exception {
+        var conf = model("{id: owl, provider: tickstage, headBone: mask, animations: {windup: slash, castWindup: charge}}");
+        assertEquals("mask", conf.headBone());
+        assertEquals("charge", conf.animations().get("castWindup"));
+        assertEquals("slash", conf.animations().get("windup"));
+        assertThrows(InvalidConfigurationException.class, () -> model("{id: owl, headBone: mask}"));
+        assertNull(model("{id: owl}").headBone());
+    }
+
     @Test void nativeYawIsDefaultAndOffsetsAllowBothEndpoints() throws Exception {
         assertEquals(0, model("{id: guard}").yawOffset());
         assertEquals(0, new ModelSpec("guard", Map.of()).yawOffset());

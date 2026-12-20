@@ -21,6 +21,7 @@ final class Appearance {
     private int attempts;
     private boolean closed;
     private boolean rotated;
+    private boolean preparing;
 
     Appearance(ModelSpec spec, Mob mob, ModelBridge bridge) {
         this.spec = spec;
@@ -42,6 +43,7 @@ final class Appearance {
         if (session != null && !session.valid()) {
             session.close();
             session = null;
+            preparing = false;
             loop = null;
         }
         if (session == null) attach(tick);
@@ -57,6 +59,16 @@ final class Appearance {
         if (loop != null) session.stop(loop);
         loop = next;
         if (next != null && session.play(next, true)) counts.merge(event, 1, Integer::sum);
+    }
+
+    void preparing(boolean active) {
+        if (session == null || closed || preparing == active) return;
+        if (active) {
+            String clip = spec.animations().get("castWindup");
+            if (clip == null || !session.prepare(clip)) return;
+            counts.merge("castWindup", 1, Integer::sum);
+        } else session.endPrepare();
+        preparing = active;
     }
 
     void cue(String event) {
@@ -77,6 +89,6 @@ final class Appearance {
     String trace() {
         if (spec == null) return "";
         return " model=" + spec.id() + " attached=" + attached() + " rotated=" + rotated + " animations=" + counts
-                + " modelStatus=" + (session == null ? diagnostic : session.diagnostic());
+                + " preparing=" + preparing + " modelStatus=" + (session == null ? diagnostic : session.diagnostic());
     }
 }

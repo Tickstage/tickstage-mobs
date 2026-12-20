@@ -458,6 +458,7 @@ final class Actor {
 
     void revoke() {
         generation++;
+        appearance.preparing(false);
         if (ticket != null) skills.clearCast(ticket);
         for (var prior : residual) skills.clearCast(prior);
         residual.clear();
@@ -497,6 +498,8 @@ final class Actor {
             deferCast(tick);
             return;
         }
+        appearance.preparing(pending != null && status.releasedAt() < 0 && !status.finished()
+                && "PREPARING".equals(status.phase()));
         if (pending != null && status.releasedAt() >= 0) {
             planner.released(pending, ticket.releaseTick(submitted, tick, status));
             lastRelease = pending.id();

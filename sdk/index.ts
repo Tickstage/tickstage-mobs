@@ -159,12 +159,13 @@ export interface Movement {
   repathTicks?: number;
 }
 
-const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup"] as const;
+const animationKeys = ["idle", "walk", "melee", "cast", "hurt", "phaseChange", "spawn", "windup", "castWindup"] as const;
 
 export interface Model {
   id: string;
   provider?: "modelengine" | "tickstage";
   yawOffset?: number;
+  headBone?: string;
   animations?: Readonly<Partial<Record<typeof animationKeys[number], string>>>;
 }
 
@@ -674,7 +675,13 @@ function validateBoss(boss: Boss | undefined, path: string) {
 
 function validateModel(model: Model | undefined, path: string) {
   if (model === undefined) return;
-  mapping(model, path, ["id", "animations", "yawOffset", "provider"]);
+  mapping(model, path, ["id", "animations", "yawOffset", "provider", "headBone"]);
+  if (model.headBone !== undefined) {
+    text(model.headBone, path + ".headBone");
+    check(model.headBone.trim().length > 0 && model.headBone.length <= 96, path + ".headBone", "invalid bone");
+  }
+  check(model.provider === "tickstage" || (model.headBone === undefined && model.animations?.castWindup === undefined),
+    path, "headBone and castWindup require provider tickstage");
   check(model.provider === undefined || model.provider === "modelengine" || model.provider === "tickstage",
     path + ".provider", "invalid model provider");
   check(model.provider !== "tickstage" || (model.yawOffset ?? 0) === 0, path + ".yawOffset", "TickstageModel follows host yaw");

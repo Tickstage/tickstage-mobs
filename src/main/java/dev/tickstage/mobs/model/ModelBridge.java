@@ -54,6 +54,8 @@ public final class ModelBridge {
                 LoopFade fade = LoopFade.resolve(api, type);
                 Method stop = type.getMethod("stop", int.class);
                 Method close = type.getMethod("close");
+                Method fadeOut = type.getMethod("stop", int.class, int.class);
+                Method head = spec.headBone() == null ? null : type.getMethod("trackHead", String.class, float.class, float.class);
                 Object instance = attach.invoke(service, spec.id(), mob);
                 diagnostic = "TICKSTAGE:" + spec.id();
                 return new Attachment() {
@@ -66,7 +68,13 @@ public final class ModelBridge {
                             return false;
                         }
                     }
+                    {
+                        if (head != null && !invoke(head, spec.headBone(), 55f, 35f))
+                            state = "TICKSTAGE_INVALID_HEAD:" + spec.headBone();
+                    }
                     public String diagnostic() { return state; }
+                    public boolean prepare(String name) { return valid() && invoke(play, 2, name, true); }
+                    public void endPrepare() { if (valid()) invoke(fadeOut, 2, 3); }
                     public boolean valid() {
                         return !closed && Bukkit.getServicesManager().load(api) == service && invoke(valid);
                     }
@@ -149,6 +157,8 @@ public final class ModelBridge {
     public interface Attachment extends AutoCloseable {
         boolean play(String name, boolean loop);
         default boolean fadeLoop(String name, int ticks) { return false; }
+        default boolean prepare(String name) { return false; }
+        default void endPrepare() {}
         void stop(String name);
         boolean rotate(float yaw);
         default void turnLimit(float degreesPerTick) {}

@@ -341,7 +341,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 actor.refreshRules(watch);
             }
             if (actor.ready(tick, players)) due.add(actor);
-            if (actor.feedback != null || actor.triggers != null) effects.add(actor);
+            if (actor.needsEffects()) effects.add(actor);
         }
         var limits = catalog.budget();
         long ready = System.nanoTime();

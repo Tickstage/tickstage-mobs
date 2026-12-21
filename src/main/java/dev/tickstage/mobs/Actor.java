@@ -20,6 +20,7 @@ final class Actor {
     final CombatControl control = new CombatControl();
     private final Patrol patrol = new Patrol();
     final Appearance appearance;
+    private final CombatFacing facing;
     final Memory memory = new Memory();
     final MobTemplate spec;
     final MobsApi.Traits traits;
@@ -92,6 +93,7 @@ final class Actor {
         feedback = spec.phases().stream().anyMatch(p -> !p.fx().isEmpty()) || !spec.combat().cues().isEmpty()
                 ? new CombatFeedback() : null;
         appearance = new Appearance(spec.model(), mob, models);
+        facing = spec.model() != null && spec.model().provider().equals("tickstage") ? new CombatFacing() : null;
         brain = new Brain(spec.threatDecay());
     }
 
@@ -316,9 +318,14 @@ final class Actor {
                 uuid -> participant(Bukkit.getPlayer(uuid), hooks));
     }
 
+    boolean needsEffects() {
+        return feedback != null || triggers != null || facing != null && facing.active();
+    }
+
     void effects(long tick, Extensions hooks) {
         if (blocked() || !mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return;
         runRules(tick, hooks);
+        if (facing != null && !control.active("stun", tick)) facing.update(mob);
         if (feedback != null) feedback.update(this, tick, hooks, pending == null ? "" : pending.id(),
                 pending == null || ticket == null ? 0 : ticket.windupTicks(), submitted, lastBreak, staggerUntil);
     }
@@ -458,6 +465,7 @@ final class Actor {
 
     void revoke() {
         generation++;
+        if (facing != null) facing.clear();
         if (ticket != null) skills.clearCast(ticket);
         for (var prior : residual) skills.clearCast(prior);
         residual.clear();
@@ -515,6 +523,7 @@ final class Actor {
             castResult += "/" + status.result();
             breakWindow = null;
             if (!status.drained()) residual.add(ticket);
+            if (facing != null) facing.clear();
             ticket = null;
             pending = null;
         }
@@ -671,6 +680,8 @@ final class Actor {
         } else reaction.skip();
         enraged = encounterGroup != null && encounterGroup.fight.enraged(tick, spec.boss().enrageTicks());
         double speed = spec.speed() * current.speedMultiplier() * (enraged ? spec.boss().enrageSpeed() : 1);
+        if (facing != null && ticket == null && control.pending() == null && !control.recovering(tick))
+            facing.clear();
         if (state == Brain.State.RETURNING) {
             if (stunned || rooted || control.recovering(tick)) {
                 if (pausedReturn < 0) pausedReturn = tick;
@@ -755,7 +766,8 @@ final class Actor {
             } else stop();
             return true;
         }
-        mob.lookAt(target, 90, 60);
+        if (facing == null) mob.lookAt(target, 90, 60);
+        else facing.track(target);
         double distance = at.distance(lastSeen);
         double radius = spec.movement().strafeRadius();
         boolean orbit = !rooted && radius > 0 && range > 0 && weights.cast() > 0
@@ -780,6 +792,7 @@ final class Actor {
             if (spec.combat().windupTicks() == 0) strike(target, tick);
             else {
                 control.begin(target.getUniqueId(), tick, spec.combat().windupTicks());
+                if (facing != null) facing.lock(at, lastSeen);
                 appearance.cue("windup");
                 mob.getWorld().spawnParticle(Particle.CRIT, mob.getEyeLocation(), 6, .25, .1, .25, .02);
             }
@@ -830,6 +843,8 @@ final class Actor {
             revoke();
             return "REVOKED";
         }
+        if (facing != null && ticket != null && ticket.animation() != null)
+            facing.lock(at, point != null ? point : target.getLocation());
         castResult = admission.result();
         reactiveCast = reactive;
         pending = ticket == null ? null : rule;

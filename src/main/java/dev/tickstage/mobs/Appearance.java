@@ -34,7 +34,10 @@ final class Appearance {
         retry = tick + 100;
         session = bridge.attach(mob, spec);
         diagnostic = bridge.diagnostic();
-        if (session != null) last = mob.getLocation();
+        if (session != null) {
+            last = mob.getLocation();
+            session.turnLimit(CombatFacing.TURN_PER_TICK);
+        }
     }
 
     void sample(long tick) {

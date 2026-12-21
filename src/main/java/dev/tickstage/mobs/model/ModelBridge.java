@@ -69,6 +69,10 @@ public final class ModelBridge {
                     public boolean valid() {
                         return !closed && Bukkit.getServicesManager().load(api) == service && invoke(valid);
                     }
+                    public void turnLimit(float degreesPerTick) {
+                        try { invoke(type.getMethod("turnLimit", float.class), degreesPerTick); }
+                        catch (NoSuchMethodException legacy) { /* Older rigs follow the host directly. */ }
+                    }
                     public boolean rotate(float yaw) { return false; }
                     public boolean play(String name, boolean loop) {
                         return valid() && invoke(play, loop ? 0 : 1, name, loop);
@@ -130,6 +134,7 @@ public final class ModelBridge {
         boolean play(String name, boolean loop);
         void stop(String name);
         boolean rotate(float yaw);
+        default void turnLimit(float degreesPerTick) {}
         String diagnostic();
         default boolean valid() { return true; }
         @Override void close();

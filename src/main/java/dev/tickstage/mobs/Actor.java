@@ -502,7 +502,8 @@ final class Actor {
             lastRelease = pending.id();
             castFailures = 0;
             releases++;
-            appearance.cue("cast");
+            // A keyed skill owns its clip from admission through recovery.
+            if (ticket.animation() == null) appearance.cue("cast");
             if (feedback != null) feedback.release(pending.id());
             if (reactiveCast) reaction.signal("released");
             else signal("released");
@@ -833,7 +834,7 @@ final class Actor {
         reactiveCast = reactive;
         pending = ticket == null ? null : rule;
         breakWindow = ticket != null && rule instanceof SkillRule option && option.staggerTicks() > 0 ? new BreakWindow() : null;
-        if (!reactive && ticket == null && castResult.equals("INVALID_TARGET")) deferCast(tick);
+        if (!reactive && ticket == null && (castResult.equals("INVALID_TARGET") || castResult.equals("MODEL_UNAVAILABLE"))) deferCast(tick);
         if (ticket == null && (castResult.equals("ERROR") || castResult.equals("UNAVAILABLE"))) {
             generation++;
             deferCast(tick);

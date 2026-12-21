@@ -108,12 +108,14 @@ public final class SkillBridge {
         private final Object handle;
         private final long startedAt;
         private final int windupTicks;
+        private final String animation;
 
         private Ticket(Object provider, Object handle, Tracking methods) throws ReflectiveOperationException {
             this.provider = new WeakReference<>(provider);
             this.handle = handle;
             this.startedAt = (long) methods.startedAt.invoke(handle);
             this.windupTicks = (int) methods.windupTicks.invoke(handle);
+            this.animation = methods.animation == null ? null : (String) methods.animation.invoke(handle);
         }
 
         public long releaseTick(long submitted, long observed, Snapshot state) {
@@ -121,6 +123,7 @@ public final class SkillBridge {
             return submitted + Math.clamp(state.releasedAt() - startedAt, 0, observed - submitted);
         }
 
+        public String animation() { return animation; }
         public int windupTicks() { return windupTicks; }
     }
 
@@ -240,20 +243,23 @@ public final class SkillBridge {
     private record Tracking(Method cast, Method castAt, Method result, Method handle, Method status,
                             Method clear, Method interrupt, Method phase, Method outcome, Method objects, Method zones,
                             Method projectiles, Method effects, Method releasedAt, Method endedAt, Method residuals,
-                            Method startedAt, Method windupTicks) {
+                            Method startedAt, Method windupTicks, Method animation) {
         static Tracking resolve(Class<?> type, Method at) throws ReflectiveOperationException {
             Method cast = type.getMethod("castTracked", UUID.class, UUID.class, String.class, int.class, BooleanSupplier.class, Predicate.class);
             Class<?> response = cast.getReturnType();
             Method handle = response.getMethod("handle");
             Method status = type.getMethod("status", handle.getReturnType());
             Class<?> snapshot = status.getReturnType();
+            Method animation;
+            try { animation = handle.getReturnType().getMethod("animation"); }
+            catch (NoSuchMethodException legacy) { animation = null; }
             return new Tracking(cast, at, response.getMethod("result"), handle, status,
                     type.getMethod("clearCast", handle.getReturnType()), type.getMethod("interruptCast", handle.getReturnType()),
                     snapshot.getMethod("phase"),
                     snapshot.getMethod("result"), snapshot.getMethod("objects"), snapshot.getMethod("zones"),
                     snapshot.getMethod("projectiles"), snapshot.getMethod("effects"),
                     snapshot.getMethod("releasedAt"), snapshot.getMethod("endedAt"), snapshot.getMethod("residuals"),
-                    handle.getReturnType().getMethod("startedAt"), handle.getReturnType().getMethod("windupTicks"));
+                    handle.getReturnType().getMethod("startedAt"), handle.getReturnType().getMethod("windupTicks"), animation);
         }
 
         Snapshot snapshot(Object provider, Object handle) throws ReflectiveOperationException {

@@ -23,7 +23,11 @@ class SkillBridgeTest {
     public record Ground(UUID world, Vector position, float yaw) {}
     enum Result { ACCEPTED, COOLDOWN }
 
-    public record Handle(int value) { public long startedAt() { return 7; } public int windupTicks() { return 2; } }
+    public record Handle(int value) {
+        public long startedAt() { return 7; }
+        public int windupTicks() { return 2; }
+        public String animation() { return "saw_sweep"; }
+    }
     public record Tracked(Result result, Handle handle) {}
     public enum Phase { PREPARING, ENDED }
     public record State(Phase phase, Result result, int objects, int zones,
@@ -328,6 +332,7 @@ class SkillBridgeTest {
         var snapshot = bridge.status(request.ticket());
         assertEquals(new SkillBridge.Snapshot("ENDED", "ACCEPTED", 1, 2, 3, 4, 9, 10), snapshot);
 
+        assertEquals("saw_sweep", request.ticket().animation());
         assertEquals(2, request.ticket().windupTicks());
         assertEquals(102L, request.ticket().releaseTick(100, 105, snapshot));
         assertTrue(snapshot.finished());

@@ -92,7 +92,7 @@ final class Actor {
         triggers = spec.rules().isEmpty() ? null : new EventRules(spec.rules());
         feedback = spec.phases().stream().anyMatch(p -> !p.fx().isEmpty()) || !spec.combat().cues().isEmpty()
                 ? new CombatFeedback() : null;
-        appearance = new Appearance(spec.model(), mob, models);
+        appearance = new Appearance(spec.model(), mob, models, navigation instanceof GroundNavigation);
         facing = spec.model() != null && spec.model().provider().equals("tickstage") ? new CombatFacing() : null;
         brain = new Brain(spec.threatDecay());
     }
@@ -319,12 +319,13 @@ final class Actor {
     }
 
     boolean needsEffects() {
-        return feedback != null || triggers != null || facing != null && facing.active();
+        return feedback != null || triggers != null || facing != null && (facing.active() || appearance.walking());
     }
 
     void effects(long tick, Extensions hooks) {
         if (blocked() || !mob.isValid() || mob.isDead() || mob.getWorld() != home.getWorld()) return;
         runRules(tick, hooks);
+        appearance.motion(tick);
         if (facing != null && !control.active("stun", tick)) facing.update(mob);
         if (feedback != null) feedback.update(this, tick, hooks, pending == null ? "" : pending.id(),
                 pending == null || ticket == null ? 0 : ticket.windupTicks(), submitted, lastBreak, staggerUntil);

@@ -51,6 +51,7 @@ public final class ModelBridge {
                 Class<?> type = attach.getReturnType();
                 Method valid = type.getMethod("valid");
                 Method play = type.getMethod("play", int.class, String.class, boolean.class);
+                LoopFade fade = LoopFade.resolve(api, type);
                 Method stop = type.getMethod("stop", int.class);
                 Method close = type.getMethod("close");
                 Object instance = attach.invoke(service, spec.id(), mob);
@@ -77,6 +78,9 @@ public final class ModelBridge {
                     public boolean play(String name, boolean loop) {
                         return valid() && invoke(play, loop ? 0 : 1, name, loop);
                     }
+                    public boolean fadeLoop(String name, int ticks) {
+                        return fade != null && valid() && invoke(fade.play, 0, name, fade.loop, ticks, null);
+                    }
                     public void stop(String name) { if (valid()) invoke(stop, 0); }
                     public void close() {
                         if (!closed) { closed = true; invoke(close); }
@@ -86,6 +90,18 @@ public final class ModelBridge {
             return skipped("TICKSTAGE_UNAVAILABLE");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
             return skipped("ATTACH_FAILED:" + describe(ex));
+        }
+    }
+
+    private record LoopFade(Method play, Object loop) {
+        static LoopFade resolve(Class<?> api, Class<?> type) {
+            try {
+                Class<?> mode = Class.forName(api.getName() + "$Mode", false, api.getClassLoader());
+                return new LoopFade(type.getMethod("play", int.class, String.class, mode, int.class, String.class),
+                        mode.getField("LOOP").get(null));
+            } catch (ReflectiveOperationException | LinkageError legacy) {
+                return null;
+            }
         }
     }
 
@@ -132,6 +148,7 @@ public final class ModelBridge {
 
     public interface Attachment extends AutoCloseable {
         boolean play(String name, boolean loop);
+        default boolean fadeLoop(String name, int ticks) { return false; }
         void stop(String name);
         boolean rotate(float yaw);
         default void turnLimit(float degreesPerTick) {}

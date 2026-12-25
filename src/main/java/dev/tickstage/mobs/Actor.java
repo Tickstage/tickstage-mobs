@@ -50,6 +50,9 @@ final class Actor {
     private Location lastSeen;
     private final PhaseMachine phases;
     private final BossBar bar;
+    private final LinkHudBridge hud;
+    private final float[] markers;
+    private final Map<Player, LinkHudBridge.Status> modViewers = new HashMap<>();
     private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
     private SkillRule selected;
@@ -69,7 +72,9 @@ final class Actor {
     private boolean previouslyNear;
     long attacks, casts;
 
-    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group, dev.tickstage.mobs.ai.Summons summons, Map<UUID, Actor> actors, long firstTick) {
+    Actor(Mob mob, MobTemplate spec, String spawner, SkillBridge skills, MobsApi.Traits traits, SquadBoard board, dev.tickstage.mobs.model.ModelBridge models, Encounter group, dev.tickstage.mobs.ai.Summons summons, Map<UUID, Actor> actors, long firstTick, LinkHudBridge hud) {
+        this.hud = hud;
+        markers = spec.bossBar() ? LinkHudBridge.markers(spec.phases()) : null;
         cadence = new dev.tickstage.mobs.ai.Cadence(firstTick);
         lane = (int)(firstTick % 5);
         encounterGroup = group;
@@ -457,7 +462,50 @@ final class Actor {
     }
 
     void hide() {
-        if (bar != null) bar.removeAll();
+        if (bar == null) return;
+        bar.removeAll();
+        hud.hide(id(), modViewers.keySet());
+        modViewers.clear();
+    }
+
+    void refreshBar() {
+        if (bar == null || brain.state() != Brain.State.COMBAT || !mob.isValid()) return;
+        // Link may have reset its client-side widgets while retaining the same player.
+        modViewers.replaceAll((player, previous) -> null);
+        updateBar(mob.getLocation());
+    }
+
+    private void updateBar(Location at) {
+        String subtitle = phases.current().id() + (enraged ? " · 狂暴" : "");
+        double hp = Math.clamp(mob.getHealth() / traits.maxHealth(), 0, 1);
+        double maxShield = spec.boss() == null ? 0 : spec.boss().shield();
+        float shield = maxShield > 0 ? (float) Math.clamp(mob.getAbsorptionAmount() / maxShield, 0, 1) : 0;
+        var status = new LinkHudBridge.Status(subtitle, (float) hp, shield);
+        bar.setTitle(displayName + " · " + subtitle);
+        bar.setProgress(hp);
+        Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
+        Set<Player> vanilla = new HashSet<>(bar.getPlayers());
+        for (Player previous : vanilla) if (!viewers.contains(previous)) bar.removePlayer(previous);
+        for (Player previous : List.copyOf(modViewers.keySet())) {
+            if (viewers.contains(previous)) continue;
+            hud.hide(id(), List.of(previous));
+            modViewers.remove(previous);
+        }
+        for (Player player : viewers) {
+            if (hud.canRenderHud(player)) {
+                if (vanilla.remove(player)) bar.removePlayer(player);
+                if (status.equals(modViewers.get(player))) continue;
+                if (hud.show(id(), player, displayName, status, markers)) {
+                    modViewers.put(player, status);
+                    continue;
+                }
+            }
+            if (modViewers.containsKey(player)) {
+                hud.hide(id(), List.of(player));
+                modViewers.remove(player);
+            }
+            if (!vanilla.contains(player)) bar.addPlayer(player);
+        }
     }
 
     private void stop() {
@@ -706,13 +754,7 @@ final class Actor {
             navigation.toward("HOME", home, spec.speed(), tick);
             return true;
         }
-        if (bar != null && state == Brain.State.COMBAT) {
-            bar.setTitle(displayName + " · " + current.id() + (enraged ? " · 狂暴" : ""));
-            bar.setProgress(Math.clamp(mob.getHealth() / traits.maxHealth(), 0, 1));
-            Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
-            for (Player previous : bar.getPlayers()) if (!viewers.contains(previous)) bar.removePlayer(previous);
-            for (Player player : viewers) if (!bar.getPlayers().contains(player)) bar.addPlayer(player);
-        }
+        if (bar != null && state == Brain.State.COMBAT) updateBar(at);
         if (stunned || control.recovering(tick) || (rooted && state == Brain.State.IDLE)) {
             stop();
             return true;

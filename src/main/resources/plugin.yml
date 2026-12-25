@@ -2,7 +2,7 @@ name: TickstageMobs
 main: dev.tickstage.mobs.MobsPlugin
 version: ${project.version}
 api-version: '1.21.11'
-softdepend: [TickstageSkill, TickstageModel, ModelEngine, Vault, WorldEdit, WorldGuard, ItemsAdder]
+softdepend: [TickstageLink, TickstageSkill, TickstageModel, ModelEngine, Vault, WorldEdit, WorldGuard, ItemsAdder]
 commands:
   tmobs:
     description: Manage Tickstage mobs

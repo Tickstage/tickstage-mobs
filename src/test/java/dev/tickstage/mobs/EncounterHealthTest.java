@@ -50,7 +50,7 @@ class EncounterHealthTest {
                     phases: [{id: calm}, {id: surge, threshold: 0.55}]
                 """).mobs().get("bird");
         var actor = new Actor(mob, spec, null, null, new MobsApi.Traits(1, false, max, 1),
-                null, null, encounter, new dev.tickstage.mobs.ai.Summons(), actors, 0);
+                null, null, encounter, new dev.tickstage.mobs.ai.Summons(), actors, 0, null);
         actors.put(id, actor);
         encounter.join(actor);
         return actor;

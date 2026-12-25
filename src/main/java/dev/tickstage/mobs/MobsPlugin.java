@@ -44,6 +44,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private long awarded, deposits, customItems, rewardFailures;
     private long replacements;
     private SkillBridge skills;
+    private LinkHudBridge hud;
     private final Map<String, TemplateSkills> templateSkills = new HashMap<>();
     private Captures captures;
     private long tick, decisions;
@@ -56,6 +57,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @Override public void onEnable() {
         saveResourceIfAbsent();
         captures = new Captures(this);
+        hud = new LinkHudBridge(this, () -> actors.values().forEach(Actor::refreshBar));
         skills = new SkillBridge(getServer().getServicesManager());
         try {
             load(true);
@@ -223,7 +225,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 var key = new Encounter.Key(mob.getWorld().getUID(), pool.isEmpty() ? "/" + mob.getUniqueId() : pool, spec.boss().room());
                 group = fights.getOrDefault(key, new Encounter(key));
             }
-            var actor = new Actor(mob, spec, point, skills, traits, board, models, group, summons, actors, tick + actors.size() % 5);
+            var actor = new Actor(mob, spec, point, skills, traits, board, models, group, summons, actors, tick + actors.size() % 5, hud);
             if (group != null) {
                 group.join(actor);
                 fights.put(group.key, group);

@@ -1,8 +1,6 @@
 package dev.tickstage.mobs;
 
 import dev.tickstage.mobs.config.Phase;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
 import java.util.*;
 import org.bukkit.entity.Player;
 import org.bukkit.event.*;
@@ -10,115 +8,69 @@ import org.bukkit.event.server.ServiceRegisterEvent;
 import org.bukkit.event.server.ServiceUnregisterEvent;
 import org.bukkit.plugin.Plugin;
 
-/** All optional Link types are resolved through the service's class loader. */
+/** Resolve the optional adapter only after Bukkit advertises the Link service. */
 final class LinkHudBridge implements Listener {
     private static final String API = "dev.tickstage.link.api.TickstageLinkApi";
     private final Plugin plugin;
     private final Runnable refresh;
-    private final Listener states = new Listener() {};
-    private Object provider, ui;
-    private Method capable, upsert, remove;
-    private Constructor<?> spec;
-    private Plates plates;
+    private Adapter link;
 
-    private record Plates(Object service, Constructor<?> spec, Method capable, Method upsert, Method remove) {
-        static Plates bind(Class<?> api, Object provider) {
-            try {
-                var accessor = api.getMethod("overlays");
-                var contract = accessor.getReturnType();
-                var type = api.getClassLoader().loadClass(api.getPackageName() + ".HologramSpec");
-                return new Plates(accessor.invoke(provider),
-                        type.getConstructor(long.class, UUID.class, double.class, double.class, double.class,
-                                List.class, boolean.class, float.class, float.class, int.class, float.class,
-                                float.class, int.class),
-                        contract.getMethod("canRenderOverlays", Player.class),
-                        contract.getMethod("upsertHologram", type, Collection.class),
-                        contract.getMethod("removeHologram", long.class, Collection.class));
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
-                return null; // Pre-M6 Link still supports boss bars.
-            }
-        }
-    }
-
-    boolean supportsPlates() { return plates != null; }
-
-    boolean canRenderPlate(Player player) {
-        try { return plates != null && (boolean) plates.capable.invoke(plates.service, player); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
-    }
-
-    boolean showPlate(UUID id, Player player, String name, Status status) {
-        if (plates == null) return false;
-        try {
-            var plate = plates.spec.newInstance(id.getMostSignificantBits(), id, 0d, status.height + .62, 0d,
-                    List.of(name), true, status.hp, status.shield, 0xffec4535, 32f, .94f, 0xc0181625);
-            return (int) plates.upsert.invoke(plates.service, plate, List.of(player)) == 1;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
-    }
-
-    void hidePlate(UUID id, Collection<Player> players) {
-        if (plates == null || players.isEmpty()) return;
-        try { plates.remove.invoke(plates.service, id.getMostSignificantBits(), players); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            // Session teardown also clears tracked holograms.
-        }
+    interface Adapter extends Listener {
+        Object provider();
+        boolean canRender(Player player, boolean plate);
+        boolean show(UUID id, Player player, String title, Status status, float[] thresholds);
+        boolean showPlate(UUID id, Player player, String name, Status status);
+        void hide(UUID id, Collection<Player> players, boolean plate);
     }
 
     LinkHudBridge(Plugin plugin, Runnable refresh) {
         this.plugin = plugin;
         this.refresh = refresh;
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
-        var services = plugin.getServer().getServicesManager();
-        for (var type : services.getKnownServices())
-            if (type.getName().equals(API)) bind(type, services.load(type));
+        for (var type : plugin.getServer().getServicesManager().getKnownServices()) select(type);
     }
 
-    @EventHandler public void registered(ServiceRegisterEvent event) {
-        var entry = event.getProvider();
-        if (entry.getService().getName().equals(API)) bind(entry.getService(), entry.getProvider());
-    }
+    @EventHandler public void registered(ServiceRegisterEvent event) { select(event.getProvider().getService()); }
+    @EventHandler public void removed(ServiceUnregisterEvent event) { select(event.getProvider().getService()); }
 
-    @EventHandler public void removed(ServiceUnregisterEvent event) {
-        if (event.getProvider().getProvider() != provider) return;
-        HandlerList.unregisterAll(states);
-        provider = ui = null;
-        plates = null;
-        spec = null;
-        capable = upsert = remove = null;
-        refresh.run();
-    }
-
-    private void bind(Class<?> api, Object instance) {
-        if (instance == null || provider == instance) return;
-        try {
-            var loader = api.getClassLoader();
-            String prefix = api.getPackageName() + ".";
-            var method = api.getMethod("ui");
-            var service = method.getReturnType();
-            var boss = loader.loadClass(prefix + "BossBarSpec");
-            spec = boss.getConstructor(UUID.class, String.class, String.class, float.class, float.class,
-                    float[].class, int.class, int.class);
-            capable = service.getMethod("canRenderHud", Player.class);
-            upsert = service.getMethod("upsertBossBar", boss, Collection.class);
-            remove = service.getMethod("removeBossBar", UUID.class, Collection.class);
-            var event = loader.loadClass(prefix + "LinkPlayerStateEvent").asSubclass(Event.class);
-            HandlerList.unregisterAll(states);
-            plugin.getServer().getPluginManager().registerEvent(event, states, EventPriority.MONITOR,
-                    (listener, change) -> refresh.run(), plugin);
-            ui = method.invoke(instance);
-            plates = Plates.bind(api, instance);
-            provider = instance;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-            plates = null;
-            ui = null;
-            plugin.getLogger().warning("Link HUD unavailable: " + ex);
+    private void select(Class<?> type) {
+        if (!type.getName().equals(API)) return;
+        var provider = plugin.getServer().getServicesManager().load(type);
+        if (link != null && link.provider() == provider) return;
+        if (link != null) HandlerList.unregisterAll(link);
+        link = null;
+        if (provider != null) {
+            try {
+                link = TypedLinkMobAdapter.bind(provider, refresh);
+                plugin.getServer().getPluginManager().registerEvents(link, plugin);
+                plugin.getLogger().info("TickstageLink boss bars and nameplates enabled");
+            } catch (RuntimeException | LinkageError ex) {
+                if (link != null) HandlerList.unregisterAll(link);
+                link = null;
+                plugin.getLogger().warning("Link HUD unavailable: " + ex);
+            }
         }
         refresh.run();
     }
 
-    boolean canRenderHud(Player player) {
-        try { return ui != null && (boolean) capable.invoke(ui, player); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
+    boolean supportsPlates() { return link != null; }
+    boolean canRenderPlate(Player player) { return link != null && link.canRender(player, true); }
+    boolean canRenderHud(Player player) { return link != null && link.canRender(player, false); }
+
+    boolean showPlate(UUID id, Player player, String name, Status status) {
+        return link != null && link.showPlate(id, player, name, status);
+    }
+
+    boolean show(UUID id, Player player, String title, Status status, float[] thresholds) {
+        return link != null && link.show(id, player, title, status, thresholds);
+    }
+
+    void hidePlate(UUID id, Collection<Player> players) {
+        if (link != null && !players.isEmpty()) link.hide(id, players, true);
+    }
+
+    void hide(UUID id, Collection<Player> players) {
+        if (link != null && !players.isEmpty()) link.hide(id, players, false);
     }
 
     record Status(String subtitle, float hp, float shield, double height) {
@@ -128,22 +80,6 @@ final class LinkHudBridge implements Listener {
 
         private static float ratio(double value, double max) {
             return max > 0 ? (float) Math.clamp(value / max, 0, 1) : 0;
-        }
-    }
-
-    boolean show(UUID id, Player player, String title, Status status, float[] thresholds) {
-        try {
-            var bar = spec.newInstance(id, title, status.subtitle, status.hp, status.shield, thresholds,
-                    0xffec4535, 0xff52dbff);
-            return (int) upsert.invoke(ui, bar, List.of(player)) == 1;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
-    }
-
-    void hide(UUID id, Collection<Player> players) {
-        if (ui == null || players.isEmpty()) return;
-        try { remove.invoke(ui, id, players); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
-            // Link also clears its tracked bars on session teardown.
         }
     }
 

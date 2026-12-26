@@ -12,6 +12,12 @@
   </repositories>
   <dependencies>
     <dependency>
+      <groupId>dev.tickstage</groupId>
+      <artifactId>tickstage-link-api</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
       <groupId>io.papermc.paper</groupId><artifactId>paper-api</artifactId>
       <version>1.21.11-R0.1-SNAPSHOT</version><scope>provided</scope>
     </dependency>

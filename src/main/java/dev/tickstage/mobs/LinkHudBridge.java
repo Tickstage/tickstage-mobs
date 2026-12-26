@@ -19,6 +19,50 @@ final class LinkHudBridge implements Listener {
     private Object provider, ui;
     private Method capable, upsert, remove;
     private Constructor<?> spec;
+    private Plates plates;
+
+    private record Plates(Object service, Constructor<?> spec, Method capable, Method upsert, Method remove) {
+        static Plates bind(Class<?> api, Object provider) {
+            try {
+                var accessor = api.getMethod("overlays");
+                var contract = accessor.getReturnType();
+                var type = api.getClassLoader().loadClass(api.getPackageName() + ".HologramSpec");
+                return new Plates(accessor.invoke(provider),
+                        type.getConstructor(long.class, UUID.class, double.class, double.class, double.class,
+                                List.class, boolean.class, float.class, float.class, int.class, float.class,
+                                float.class, int.class),
+                        contract.getMethod("canRenderOverlays", Player.class),
+                        contract.getMethod("upsertHologram", type, Collection.class),
+                        contract.getMethod("removeHologram", long.class, Collection.class));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
+                return null; // Pre-M6 Link still supports boss bars.
+            }
+        }
+    }
+
+    boolean supportsPlates() { return plates != null; }
+
+    boolean canRenderPlate(Player player) {
+        try { return plates != null && (boolean) plates.capable.invoke(plates.service, player); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
+    }
+
+    boolean showPlate(UUID id, Player player, String name, Status status) {
+        if (plates == null) return false;
+        try {
+            var plate = plates.spec.newInstance(id.getMostSignificantBits(), id, 0d, status.height + .62, 0d,
+                    List.of(name), true, status.hp, status.shield, 0xffec4535, 32f, .94f, 0xc0181625);
+            return (int) plates.upsert.invoke(plates.service, plate, List.of(player)) == 1;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
+    }
+
+    void hidePlate(UUID id, Collection<Player> players) {
+        if (plates == null || players.isEmpty()) return;
+        try { plates.remove.invoke(plates.service, id.getMostSignificantBits(), players); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // Session teardown also clears tracked holograms.
+        }
+    }
 
     LinkHudBridge(Plugin plugin, Runnable refresh) {
         this.plugin = plugin;
@@ -38,6 +82,7 @@ final class LinkHudBridge implements Listener {
         if (event.getProvider().getProvider() != provider) return;
         HandlerList.unregisterAll(states);
         provider = ui = null;
+        plates = null;
         spec = null;
         capable = upsert = remove = null;
         refresh.run();
@@ -61,8 +106,10 @@ final class LinkHudBridge implements Listener {
             plugin.getServer().getPluginManager().registerEvent(event, states, EventPriority.MONITOR,
                     (listener, change) -> refresh.run(), plugin);
             ui = method.invoke(instance);
+            plates = Plates.bind(api, instance);
             provider = instance;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+            plates = null;
             ui = null;
             plugin.getLogger().warning("Link HUD unavailable: " + ex);
         }
@@ -74,7 +121,15 @@ final class LinkHudBridge implements Listener {
         catch (ReflectiveOperationException | RuntimeException | LinkageError ex) { return false; }
     }
 
-    record Status(String subtitle, float hp, float shield) {}
+    record Status(String subtitle, float hp, float shield, double height) {
+        static Status of(String subtitle, double health, double maxHealth, double shield, double maxShield, double height) {
+            return new Status(subtitle, ratio(health, maxHealth), ratio(shield, maxShield), height);
+        }
+
+        private static float ratio(double value, double max) {
+            return max > 0 ? (float) Math.clamp(value / max, 0, 1) : 0;
+        }
+    }
 
     boolean show(UUID id, Player player, String title, Status status, float[] thresholds) {
         try {

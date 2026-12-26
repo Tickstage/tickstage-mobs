@@ -342,6 +342,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 actor.skillProblem(watch.phaseProblem());
                 actor.refreshRules(watch);
             }
+            // Plates also follow idle actors, independently of the AI decision budget.
+            if (hud.supportsPlates() && tick % 5 == actor.lane) actor.updatePlate();
             if (actor.ready(tick, players)) due.add(actor);
             if (actor.needsEffects()) effects.add(actor);
         }
@@ -683,6 +685,15 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     private void rewardFailure(Player player, String reason) {
         rewardFailures++;
         getLogger().warning("Reward failed for " + player.getUniqueId() + " (" + reason + "), no automatic retry");
+    }
+
+    @EventHandler public void worldChanged(org.bukkit.event.player.PlayerChangedWorldEvent event) {
+        // Link clears world overlays even if a player returns before the next plate update.
+        for (Actor actor : actors.values()) actor.forget(event.getPlayer());
+    }
+
+    @EventHandler public void quit(org.bukkit.event.player.PlayerQuitEvent event) {
+        for (Actor actor : actors.values()) actor.forget(event.getPlayer());
     }
 
     @EventHandler public void unload(EntitiesUnloadEvent event) {

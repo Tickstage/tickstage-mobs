@@ -451,7 +451,7 @@ final class Actor {
         reaction.reset();
         phases.reset();
         applyScale();
-        hide();
+        if (bar != null) hide();
         resetPlan();
         stopEffects();
         skills.resetEncounter(id());
@@ -462,49 +462,77 @@ final class Actor {
     }
 
     void hide() {
-        if (bar == null) return;
-        bar.removeAll();
-        hud.hide(id(), modViewers.keySet());
+        if (bar != null) bar.removeAll();
+        hideMod(modViewers.keySet());
         modViewers.clear();
     }
 
+    private void hideMod(Collection<Player> players) {
+        if (bar == null) hud.hidePlate(id(), players);
+        else hud.hide(id(), players);
+    }
+
+    void forget(Player player) {
+        if (modViewers.containsKey(player)) {
+            hideMod(List.of(player));
+            modViewers.remove(player);
+        }
+        if (bar != null && bar.getPlayers().contains(player)) bar.removePlayer(player);
+    }
+
     void refreshBar() {
-        if (bar == null || brain.state() != Brain.State.COMBAT || !mob.isValid()) return;
+        if (!mob.isValid() || mob.isDead()) {
+            hide();
+            return;
+        }
         // Link may have reset its client-side widgets while retaining the same player.
         modViewers.replaceAll((player, previous) -> null);
+        if (bar == null) updatePlate();
+        else if (brain.state() == Brain.State.COMBAT) updateBar(mob.getLocation());
+    }
+
+    void updatePlate() {
+        if (bar != null) return;
+        if (!hud.supportsPlates() || !mob.isValid() || mob.isDead()) {
+            if (!modViewers.isEmpty()) hide();
+            return;
+        }
         updateBar(mob.getLocation());
     }
 
     private void updateBar(Location at) {
-        String subtitle = phases.current().id() + (enraged ? " · 狂暴" : "");
-        double hp = Math.clamp(mob.getHealth() / traits.maxHealth(), 0, 1);
+        boolean plate = bar == null;
+        String subtitle = plate ? "" : phases.current().id() + (enraged ? " · 狂暴" : "");
         double maxShield = spec.boss() == null ? 0 : spec.boss().shield();
-        float shield = maxShield > 0 ? (float) Math.clamp(mob.getAbsorptionAmount() / maxShield, 0, 1) : 0;
-        var status = new LinkHudBridge.Status(subtitle, (float) hp, shield);
-        bar.setTitle(displayName + " · " + subtitle);
-        bar.setProgress(hp);
-        Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(spec.leash()));
-        Set<Player> vanilla = new HashSet<>(bar.getPlayers());
-        for (Player previous : vanilla) if (!viewers.contains(previous)) bar.removePlayer(previous);
-        for (Player previous : List.copyOf(modViewers.keySet())) {
-            if (viewers.contains(previous)) continue;
-            hud.hide(id(), List.of(previous));
-            modViewers.remove(previous);
+        double absorption = mob.getAbsorptionAmount();
+        if (plate && absorption > 0 && maxShield <= 0) {
+            var attr = mob.getAttribute(org.bukkit.attribute.Attribute.MAX_ABSORPTION);
+            maxShield = attr == null || attr.getValue() <= 0 ? traits.maxHealth() : attr.getValue();
         }
+        var status = LinkHudBridge.Status.of(subtitle, mob.getHealth(), traits.maxHealth(),
+                absorption, maxShield, plate ? mob.getHeight() : 0);
+        Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(plate ? 32 : spec.leash()));
+        if (plate) viewers.removeIf(p -> p.getLocation().distanceSquared(at) > 32 * 32 || !p.canSee(mob));
+        Set<Player> vanilla = plate ? Set.of() : new HashSet<>(bar.getPlayers());
+        if (!plate) {
+            bar.setTitle(displayName + " · " + subtitle);
+            bar.setProgress(status.hp());
+            for (Player previous : vanilla) if (!viewers.contains(previous)) bar.removePlayer(previous);
+        }
+        for (Player previous : List.copyOf(modViewers.keySet()))
+            if (!viewers.contains(previous)) forget(previous);
         for (Player player : viewers) {
-            if (hud.canRenderHud(player)) {
-                if (vanilla.remove(player)) bar.removePlayer(player);
+            if (plate ? hud.canRenderPlate(player) : hud.canRenderHud(player)) {
+                if (!plate && vanilla.remove(player)) bar.removePlayer(player);
                 if (status.equals(modViewers.get(player))) continue;
-                if (hud.show(id(), player, displayName, status, markers)) {
+                if (plate ? hud.showPlate(id(), player, displayName, status)
+                          : hud.show(id(), player, displayName, status, markers)) {
                     modViewers.put(player, status);
                     continue;
                 }
             }
-            if (modViewers.containsKey(player)) {
-                hud.hide(id(), List.of(player));
-                modViewers.remove(player);
-            }
-            if (!vanilla.contains(player)) bar.addPlayer(player);
+            if (modViewers.containsKey(player)) forget(player);
+            if (!plate && !vanilla.contains(player)) bar.addPlayer(player);
         }
     }
 
@@ -707,7 +735,7 @@ final class Actor {
                     revoke();
                     reaction.skip();
                 }
-                hide();
+                if (bar != null) hide();
             }
             pausedReturn = -1;
             if (state == Brain.State.RETURNING) returnSince = tick;

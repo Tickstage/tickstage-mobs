@@ -78,6 +78,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getServicesManager().register(MobsApi.class, this, this, ServicePriority.Normal);
+        if (getServer().getPluginManager().isPluginEnabled("TickstageSkill")) {
+            try { EncounterAdapter.bind(this); }
+            catch (LinkageError unavailable) { getLogger().warning("Skill encounter service unavailable"); }
+        }
         Objects.requireNonNull(getCommand("tmobs")).setExecutor(new Commands(this));
         getServer().getScheduler().runTaskTimer(this, this::pulse, 1, 1);
     }
@@ -124,6 +128,69 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     @Override public Set<String> templates() { return catalog.mobs().keySet(); }
     @Override public UUID spawn(String template, Location location) { return create(template, location, null); }
 
+    private final Map<UUID,UUID> guardians = new HashMap<>();
+
+    Actor encounter(Player p,String boss) {
+        Actor result = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (var actor : actors.values()) {
+            if (!actor.spec.bossBar() || !actor.spec.faction().equals("boss_enemy")
+                    || !boss.isEmpty() && !actor.spec.id().equals(boss) || !actor.mob.isValid() || actor.mob.isDead()
+                    || actor.brain.state() != Brain.State.COMBAT || !actor.participant(p,hooks)) continue;
+            double distance = actor.mob.getLocation().distanceSquared(p.getLocation());
+            if (distance < nearest) { nearest = distance; result = actor; }
+        }
+        return result;
+    }
+
+    boolean guardian(Player p,String boss,String template,boolean spawn) {
+        Actor owner = encounter(p,boss);
+        var spec = catalog.mobs().get(template);
+        if (owner == null || spec == null || !spec.faction().equals("player_ally")
+                || guardians.containsKey(p.getUniqueId()) || actors.size() >= LIMIT
+                || children(owner.id()).size() >= Summons.MAX_CHILDREN) return false;
+        var at = p.getLocation();
+        var forward = at.clone();
+        forward.setPitch(0);
+        var direction = forward.getDirection();
+        Location spot = null;
+        for (double lateral : new double[]{2,-2,1,-1}) {
+            var point = new SpawnPoint("guardian",template,at.getWorld().getName(),
+                    at.getX()+direction.getX()*2-direction.getZ()*lateral,at.getBlockY(),
+                    at.getZ()+direction.getZ()*2+direction.getX()*lateral,20,1,16,0,1,SpawnConditions.DEFAULT,1);
+            spot = SpawnArea.pick(at.getWorld(),point,spec,ThreadLocalRandom.current());
+            if (spot != null) break;
+        }
+        if (spot == null) return false;
+        if (spawn) {
+            var id = summon(owner.id(),template,spot);
+            guardians.put(p.getUniqueId(),id);
+        }
+        return true;
+    }
+
+    private Faction side(LivingEntity e) {
+        var a = actors.get(e.getUniqueId());
+        return e instanceof Player ? Faction.PLAYER_ALLY : a == null ? Faction.NEUTRAL : Faction.of(a.spec.faction());
+    }
+
+    Boolean permitsDamage(LivingEntity source,LivingEntity target) {
+        var a = side(source);
+        var b = side(target);
+        if (source instanceof Player p && (target instanceof Player || b == Faction.NEUTRAL)) {
+            if (encounter(p,"") == null) return null;
+        } else if (target instanceof Player && a == Faction.NEUTRAL || a == Faction.NEUTRAL && b == Faction.NEUTRAL)
+            return null;
+        boolean allow = a.hostile(b);
+        if (!allow) trace("faction_skip","from="+source.getUniqueId()+" to="+target.getUniqueId()+" sides="+a+"/"+b);
+        return allow;
+    }
+
+    private void trace(String event,String detail) {
+        if (Boolean.getBoolean("tickstage.traceCombat"))
+            getLogger().info(event+" tick="+Bukkit.getCurrentTick()+" "+detail);
+    }
+
     @Override public UUID summon(UUID owner, String template, Location at) {
         Actor parent = actors.get(owner);
         if (parent == null || parent.mob.getWorld() != at.getWorld())
@@ -133,6 +200,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             remove(child);
             throw new IllegalArgumentException("Owner lost or summon limit reached");
         }
+        trace("summon_spawn","owner="+owner+" id="+child+" template="+template);
         return child;
     }
 
@@ -151,6 +219,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
     }
 
     private void detached(Actor actor, MobLifecycleEvent.Kind reason) {
+        guardians.values().remove(actor.id());
+        if (summons.owner(actor.id()) != null) trace("summon_despawn","id="+actor.id()+" reason="+reason);
         if (actor.encounterGroup != null) {
             Encounter group = actor.encounterGroup;
             group.leave(actor.id());
@@ -165,7 +235,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         actor.hide();
         pendingCleanup.add(actor.id());
         notify(reason, actor);
-        for (UUID child : summons.remove(actor.id())) remove(child);
+        for (UUID child : summons.remove(actor.id())) {
+            trace("summon_despawn","id="+child+" reason=owner_"+reason);
+            remove(child);
+        }
     }
 
     private UUID create(String template, Location at, String point) {
@@ -386,6 +459,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                         }
                         notify(PHASE, actor);
                     }
+                    var phase = actor.spec.phases().get(actor.phaseIndex());
+                    trace("phase_change","actor="+actor.id()+" phase="+phase.id()+" timeline="+phase.timeline());
                     spawnSummons(actor);
                 }
             } catch (RuntimeException e) {
@@ -427,7 +502,8 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
             try {
                 var child = actors.get(summon(owner.id(), summon.mob(), spot));
                 child.phaseSummon = true;
-                if (owner.brain.target() != null) addThreat(child.id(), owner.brain.target(), 1);
+                if (owner.brain.target() != null) addThreat(child.id(), owner.brain.target(),
+                        template.awareness().selector().equals("highest_threat") ? 20 : 1);
             } catch (IllegalArgumentException failure) {
                 getLogger().warning("Summon skipped: " + failure.getMessage());
             }
@@ -580,6 +656,11 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void protectBoss(EntityDamageEvent event) {
+        if (event.getDamageSource().getCausingEntity() instanceof LivingEntity attacker
+                && event.getEntity() instanceof LivingEntity victim && Boolean.FALSE.equals(permitsDamage(attacker,victim))) {
+            event.setCancelled(true);
+            return;
+        }
         Actor actor = actors.get(event.getEntity().getUniqueId());
         if (actor == null) return;
         Entity source = event.getDamageSource().getCausingEntity();
@@ -594,6 +675,10 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damaged(EntityDamageEvent event) {
+        if (Boolean.getBoolean("tickstage.traceCombat") && event.getDamageSource().getCausingEntity() instanceof LivingEntity attacker
+                && event.getEntity() instanceof LivingEntity victim && (actors.containsKey(attacker.getUniqueId())
+                || actors.containsKey(victim.getUniqueId()))) trace("damage","from="+attacker.getUniqueId()+" to="+victim.getUniqueId()
+                +" sides="+side(attacker)+"/"+side(victim)+" amount="+Math.min(event.getFinalDamage(),victim.getHealth()));
         Actor actor = actors.get(event.getEntity().getUniqueId());
         if (actor != null && actor.encounterGroup != null && event.getDamage() > 0)
             actor.encounterGroup.fight.engage(tick);

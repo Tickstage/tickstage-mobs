@@ -24,6 +24,15 @@ class RecordingTest {
         return JsonParser.parseString(recording.json()).getAsJsonObject();
     }
 
+    @Test void tracePreservesPhaseAndNetHealthChangesSeparately() {
+        frame(recording,50);
+        recording.add(54,1,-60,3,60,"COMBAT","fire","CAST","ACTIVE","target",5.25,-.5,TRACE);
+        var events=JsonParser.parseString(recording.traceJson()).getAsJsonArray();
+        assertEquals(3,events.size());
+        assertEquals("fire",events.get(1).getAsJsonObject().get("value").getAsString());
+        assertEquals(14,events.get(2).getAsJsonObject().get("amount").getAsDouble());
+    }
+
     @Test void encodesRelativeTicksCompleteSchemaAndEscapedStrings() {
         frame(recording, 50);
         frame(recording, 68);

@@ -18,11 +18,17 @@ final class TargetRanking {
     }
 
     void offer(UUID id, double distance, double health, double threat) {
+        offer(id,distance,health,threat,false);
+    }
+
+    void offer(UUID id,double distance,double health,double threat,boolean boss) {
         if (!Double.isFinite(distance) || distance < selection.minRange() || distance > selection.range()) return;
         double score = switch (selection.sort()) {
-            case "nearest" -> distance;
+            case "nearest", "nearest_enemy" -> distance;
+            case "boss_focus" -> boss ? 0 : 1;
+            case "highest_threat" -> -threat;
             case "farthest" -> -distance;
-            case "lowestHealth" -> health;
+            case "lowestHealth", "lowest_hp_ally" -> health;
             case "threat" -> threat > 0 ? -threat : Double.NaN;
             default -> Double.NaN;
         };

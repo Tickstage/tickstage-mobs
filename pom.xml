@@ -12,6 +12,13 @@
   </repositories>
   <dependencies>
     <dependency>
+      <groupId>dev.tickstage.skill</groupId>
+      <artifactId>skill-paper</artifactId>
+      <version>1.0.0-beta.1</version>
+      <scope>provided</scope>
+      <exclusions><exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion></exclusions>
+    </dependency>
+    <dependency>
       <groupId>dev.tickstage</groupId>
       <artifactId>tickstage-link-api</artifactId>
       <version>0.1.0-SNAPSHOT</version>

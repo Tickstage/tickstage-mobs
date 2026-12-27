@@ -244,7 +244,12 @@ record CatalogReader(String path, Map<?, ?> values) {
     private Awareness awareness(String faction, double sight, double leash) {
         if (!values.containsKey("awareness")) return Awareness.DEFAULT;
         var row = child("awareness");
-        row.keys("players", "enemies", "fov", "hearing", "patrol", "pauseTicks");
+        row.keys("players", "enemies", "fov", "hearing", "patrol", "pauseTicks","selector");
+        if (faction.equals("player_ally") && (!row.values.containsKey("players") || row.flag("players")))
+            throw row.bad("players","player_ally cannot target players");
+        String selector = row.text("selector","default");
+        if (!Set.of("default","nearest_enemy","highest_threat","boss_focus").contains(selector))
+            throw row.bad("selector","unknown hostile selector "+selector);
         var enemies = new ArrayList<String>();
         if (row.values.containsKey("enemies")) {
             if (!(row.values.get("enemies") instanceof List<?> ids) || ids.isEmpty() || ids.size() > 16)
@@ -270,7 +275,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         }
         return new Awareness(!row.values.containsKey("players") || row.flag("players"), enemies,
                 row.number("fov", 360, 1, 360), row.number("hearing", 0, 0, sight),
-                patrol, row.integer("pauseTicks", 20, 0, 1200));
+                patrol, row.integer("pauseTicks", 20, 0, 1200), selector);
     }
 
     private Integrations integrations() {

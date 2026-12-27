@@ -689,7 +689,7 @@ final class Actor {
         List<Brain.Seen> observed = new ArrayList<>();
         if (before != Brain.State.RETURNING) {
             var awareness = spec.awareness();
-            if (awareness.players()) {
+            if (awareness.players() && !spec.faction().equals("player_ally")) {
                 for (Player p : at.getNearbyPlayers(spec.leash())) {
                     if (encounterGroup != null ? participant(p, hooks) : eligible(p) && hooks.combatAllowed(spec, p))
                         observe(at, p, observed);
@@ -712,6 +712,15 @@ final class Actor {
                 if (seen.visible() && seen.distance() <= spec.sight()) visibleTargets.add(seen.id());
             focus = board.focus(tick, at.getWorld().getUID(), spec.faction(), squad.id(),
                     at.getX(), at.getY(), at.getZ(), squad.radius(), visibleTargets);
+        }
+        if (!spec.awareness().selector().equals("default")) {
+            var selector = spec.awareness().selector();
+            var ranking = new TargetRanking(new EventRule.Selection(selector,1,0,spec.sight(),List.of()));
+            for (var seen : observed) if (seen.visible()) {
+                var other = actors.get(seen.id());
+                ranking.offer(seen.id(),seen.distance(),0,brain.threat(seen.id()),other != null && other.spec.bossBar());
+            }
+            focus = ranking.selected();
         }
         UUID previousTarget = brain.target();
         var weights = tuning.apply(current.weights(), tick);

@@ -65,6 +65,8 @@ final class Captures implements AutoCloseable {
         writer.execute(() -> {
             try {
                 Path saved = recording.save(directory);
+                java.nio.file.Files.writeString(saved.resolveSibling(saved.getFileName()+".events.json"),
+                        recording.traceJson(), java.nio.file.StandardOpenOption.CREATE_NEW);
                 plugin.getLogger().info("Replay " + id + " saved to " + saved.getFileName());
             } catch (Exception error) {
                 plugin.getLogger().log(Level.SEVERE, "Cannot save replay for " + id, error);

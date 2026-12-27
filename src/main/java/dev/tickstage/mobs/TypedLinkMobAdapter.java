@@ -19,6 +19,12 @@ record TypedLinkMobAdapter(TickstageLinkApi provider, LinkUiService ui, LinkOver
     @EventHandler(priority = EventPriority.MONITOR)
     public void changed(LinkPlayerStateEvent event) { refresh.run(); }
 
+    @Override public Runnable play(String id,org.bukkit.entity.Entity actor,boolean personal) {
+        var api=provider.timelines();
+        var run=personal ? api.playFor(id,(Player)actor) : api.play(id,actor,null,java.util.Map.of(),e->{});
+        return run::close;
+    }
+
     @Override public boolean canRender(Player player, boolean plate) {
         try { return plate ? overlays.canRenderOverlays(player) : ui.canRenderHud(player); }
         catch (RuntimeException | LinkageError unavailable) { return false; }

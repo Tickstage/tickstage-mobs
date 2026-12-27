@@ -640,6 +640,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
         if (actor.encounterGroup != null)
             for (UUID peer : actor.encounterGroup.fight.members()) if (!peer.equals(actor.id())) remove(peer);
         if (actor.feedback != null) actor.feedback.victory(actor, hooks);
+        actor.victory(hooks);
         actor.brain.die();
         detached(actor, DEATH);
         if (actor.spec.combat().deathEffect())

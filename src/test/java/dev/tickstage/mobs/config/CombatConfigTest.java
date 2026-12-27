@@ -11,6 +11,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CombatConfigTest {
+    @Test void phaseTimelines() throws Exception {
+        var phase=MobCatalog.parse("mobs: {smith: {entity: HUSK, phases: [{id: one, timeline: battle, victoryTimeline: victory}]}}")
+                .mobs().get("smith").phases().getFirst();
+        assertEquals("battle",phase.timeline());
+        assertEquals("victory",phase.victoryTimeline());
+    }
+
     @Test void defaultAndScaleValidation() throws Exception {
         var template = MobCatalog.parse("mobs: {test: {entity: ZOMBIE}}").mobs().get("test");
         assertEquals(new CombatSpec(0, 0, false, false), template.combat());

@@ -162,7 +162,7 @@ record CatalogReader(String path, Map<?, ?> values) {
             phases.add(new Phase("default", 1, baseWeights));
         } else {
             for (var phase : rows("phases")) {
-                phase.keys("id", "threshold", "speedMultiplier", "weights", "skills", "scale", "summon", "fx");
+                phase.keys("id", "threshold", "speedMultiplier", "weights", "skills", "scale", "summon", "fx", "timeline", "victoryTimeline");
                 String name = phase.id("id", phase.text("id", null));
                 if (!ids.add(name)) throw phase.bad("id", "duplicate phase " + name);
                 double threshold = phase.number("threshold", 1, 0, 1);
@@ -526,7 +526,7 @@ record CatalogReader(String path, Map<?, ?> values) {
         String fx = optionalText("fx");
         if (!fx.isEmpty() && !fx.matches("[a-z0-9_]{1,96}")) throw bad("fx", "invalid effect id");
         return new Phase(name, threshold, speed, weights(baseWeights),
-                values.containsKey("skills") ? skills(sight) : List.of(), scale, summon, fx);
+                values.containsKey("skills") ? skills(sight) : List.of(), scale, summon, fx, optionalText("timeline"), optionalText("victoryTimeline"));
     }
 
     private List<SkillRule> skills(double sight) {

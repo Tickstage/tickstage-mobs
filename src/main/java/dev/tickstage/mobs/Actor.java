@@ -184,7 +184,26 @@ final class Actor {
         return combat.multiplier(event, kind, field -> fact(field, other == null ? null : other.getUniqueId(), tick));
     }
 
+    private Runnable phaseStop;
+    private void stopTimeline() {
+        if (phaseStop!=null) {
+            try { phaseStop.run(); }
+            catch (RuntimeException | LinkageError ignored) {}
+            phaseStop=null;
+        }
+    }
+    private void playPhase() {
+        stopTimeline();
+        phaseStop=hud.play(phases.current().timeline(),mob,false);
+    }
+    void victory(Extensions hooks) {
+        if (brain.state()!=Brain.State.COMBAT || phases.current().victoryTimeline().isEmpty()) return;
+        for (var p:mob.getLocation().getNearbyPlayers(spec.leash())) if (participant(p,hooks))
+            hud.play(phases.current().victoryTimeline(),p,true);
+    }
+
     void stopEffects() {
+        stopTimeline();
         triggerEpoch++;
         triggered = triggerBlocked = false;
         triggerService = triggerSnapshot = null;
@@ -650,6 +669,7 @@ final class Actor {
         if ((encounterGroup != null || before != Brain.State.RETURNING) && phases.update(mob.getHealth(), traits.maxHealth())) {
             applyScale();
             memory.nextPhase();
+            if (before==Brain.State.COMBAT) playPhase();
             appearance.cue("phaseChange");
             signal("phaseChange");
             resetPlan();
@@ -721,8 +741,10 @@ final class Actor {
                 encounter++;
                 if (encounterGroup != null) encounterGroup.fight.engage(tick);
                 reaction.signal("engage");
+                playPhase();
             }
             if (before == Brain.State.COMBAT) {
+                stopTimeline();
                 if (encounterGroup == null) {
                     contribution.clear();
                     stopEffects();

@@ -52,7 +52,7 @@ final class Actor {
     private final BossBar bar;
     private final LinkHudBridge hud;
     private final float[] markers;
-    private final Map<Player, LinkHudBridge.Status> modViewers = new HashMap<>();
+    private final Map<Player, LinkHudBridge.Status> hudViewers = new HashMap<>();
     private final SkillPlanner planner = new SkillPlanner();
     private SkillBridge.Ticket ticket;
     private SkillRule selected;
@@ -482,19 +482,19 @@ final class Actor {
 
     void hide() {
         if (bar != null) bar.removeAll();
-        hideMod(modViewers.keySet());
-        modViewers.clear();
+        hideHud(hudViewers.keySet());
+        hudViewers.clear();
     }
 
-    private void hideMod(Collection<Player> players) {
+    private void hideHud(Collection<Player> players) {
         if (bar == null) hud.hidePlate(id(), players);
         else hud.hide(id(), players);
     }
 
     void forget(Player player) {
-        if (modViewers.containsKey(player)) {
-            hideMod(List.of(player));
-            modViewers.remove(player);
+        if (hudViewers.containsKey(player)) {
+            hideHud(List.of(player));
+            hudViewers.remove(player);
         }
         if (bar != null && bar.getPlayers().contains(player)) bar.removePlayer(player);
     }
@@ -505,15 +505,15 @@ final class Actor {
             return;
         }
         // Link may have reset its client-side widgets while retaining the same player.
-        modViewers.replaceAll((player, previous) -> null);
+        hudViewers.replaceAll((player, previous) -> null);
         if (bar == null) updatePlate();
         else if (brain.state() == Brain.State.COMBAT) updateBar(mob.getLocation());
     }
 
     void updatePlate() {
         if (bar != null) return;
-        if (!hud.supportsPlates() || !mob.isValid() || mob.isDead()) {
-            if (!modViewers.isEmpty()) hide();
+        if (!hud.active() || !mob.isValid() || mob.isDead()) {
+            if (!hudViewers.isEmpty()) hide();
             return;
         }
         updateBar(mob.getLocation());
@@ -532,26 +532,24 @@ final class Actor {
                 absorption, maxShield, plate ? mob.getHeight() : 0);
         Set<Player> viewers = new HashSet<>(at.getNearbyPlayers(plate ? 32 : spec.leash()));
         if (plate) viewers.removeIf(p -> p.getLocation().distanceSquared(at) > 32 * 32 || !p.canSee(mob));
-        Set<Player> vanilla = plate ? Set.of() : new HashSet<>(bar.getPlayers());
-        if (!plate) {
+        if (!hud.active()) {
+            hudViewers.clear();
+            if (plate) return;
             bar.setTitle(displayName + " · " + subtitle);
             bar.setProgress(status.hp());
-            for (Player previous : vanilla) if (!viewers.contains(previous)) bar.removePlayer(previous);
+            var previous = new HashSet<>(bar.getPlayers());
+            for (var player : previous) if (!viewers.contains(player)) bar.removePlayer(player);
+            for (var player : viewers) if (!previous.contains(player)) bar.addPlayer(player);
+            return;
         }
-        for (Player previous : List.copyOf(modViewers.keySet()))
+        if (!plate && !bar.getPlayers().isEmpty()) bar.removeAll();
+        for (Player previous : List.copyOf(hudViewers.keySet()))
             if (!viewers.contains(previous)) forget(previous);
         for (Player player : viewers) {
-            if (plate ? hud.canRenderPlate(player) : hud.canRenderHud(player)) {
-                if (!plate && vanilla.remove(player)) bar.removePlayer(player);
-                if (status.equals(modViewers.get(player))) continue;
-                if (plate ? hud.showPlate(id(), player, displayName, status)
-                          : hud.show(id(), player, displayName, status, markers)) {
-                    modViewers.put(player, status);
-                    continue;
-                }
-            }
-            if (modViewers.containsKey(player)) forget(player);
-            if (!plate && !vanilla.contains(player)) bar.addPlayer(player);
+            if (status.equals(hudViewers.get(player))) continue;
+            if (plate ? hud.showPlate(id(), player, displayName, status)
+                      : hud.show(id(), player, displayName, status, markers)) hudViewers.put(player, status);
+            else hudViewers.remove(player);
         }
     }
 

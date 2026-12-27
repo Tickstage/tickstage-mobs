@@ -416,7 +416,7 @@ public final class MobsPlugin extends JavaPlugin implements Listener, MobsApi {
                 actor.refreshRules(watch);
             }
             // Plates also follow idle actors, independently of the AI decision budget.
-            if (hud.supportsPlates() && tick % 5 == actor.lane) actor.updatePlate();
+            if (hud.active() && tick % 5 == actor.lane) actor.updatePlate();
             if (actor.ready(tick, players)) due.add(actor);
             if (actor.needsEffects()) effects.add(actor);
         }

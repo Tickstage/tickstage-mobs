@@ -25,11 +25,6 @@ record TypedLinkMobAdapter(TickstageLinkApi provider, LinkUiService ui, LinkOver
         return run::close;
     }
 
-    @Override public boolean canRender(Player player, boolean plate) {
-        try { return plate ? overlays.canRenderOverlays(player) : ui.canRenderHud(player); }
-        catch (RuntimeException | LinkageError unavailable) { return false; }
-    }
-
     @Override public boolean showPlate(UUID id, Player player, String name, Status status) {
         try {
             var plate = new HologramSpec(id.getMostSignificantBits(), id, 0d, status.height() + .62, 0d,

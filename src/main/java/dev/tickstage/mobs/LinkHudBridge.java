@@ -18,7 +18,6 @@ final class LinkHudBridge implements Listener {
     interface Adapter extends Listener {
         Object provider();
         Runnable play(String id,org.bukkit.entity.Entity actor,boolean personal);
-        boolean canRender(Player player, boolean plate);
         boolean show(UUID id, Player player, String title, Status status, float[] thresholds);
         boolean showPlate(UUID id, Player player, String name, Status status);
         void hide(UUID id, Collection<Player> players, boolean plate);
@@ -60,9 +59,7 @@ final class LinkHudBridge implements Listener {
         catch (RuntimeException | LinkageError unavailable) { return null; }
     }
 
-    boolean supportsPlates() { return link != null; }
-    boolean canRenderPlate(Player player) { return link != null && link.canRender(player, true); }
-    boolean canRenderHud(Player player) { return link != null && link.canRender(player, false); }
+    boolean active() { return link != null; }
 
     boolean showPlate(UUID id, Player player, String name, Status status) {
         return link != null && link.showPlate(id, player, name, status);
